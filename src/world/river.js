@@ -503,6 +503,7 @@ export class River {
     fallenGeo.rotateZ(Math.PI / 2 - 0.12);    // lying across, top toward the water (-x)
     const fallen = mk(fallenGeo, new THREE.MeshStandardMaterial({ color: '#5a4a38', roughness: 1 }), Math.floor(120 * lenK), true);
     const bathers = [];
+    this.mosques = [];
     this.spots = { ghat: [], mosque: [], erode: [] };   // for testing    // people at the bathing ghats, made into one crowd at the end
 
     const greens = ['#3f6b2a', '#4c7a2e', '#365e26', '#557f34', '#2f5523', '#62893a'];
@@ -656,6 +657,7 @@ export class River {
           const P = place(s, side, d), gy = groundAt(d), rot = -this.dir(s);
           const w = 8 + r() * 4, h = 4 + r() * 1.5;
           this.spots.mosque.push([Math.round(s), side, Math.round(d)]);
+          this.mosques.push({ x: P.x, z: P.z, h: gy + 14 });   // for the calls to prayer (world/azan.js)
           const green = r() < 0.35;
           push(walls, P.x, gy, P.z, w, h, w * 0.9, rot, '#f2efe6');
           push(walls, P.x, gy + h, P.z, w + 0.4, 0.4, w * 0.9 + 0.4, rot, green ? '#3f8a5a' : '#d9d2bf');
@@ -754,6 +756,7 @@ export class River {
       if (!free(s, side, 80)) continue;
       const P = place(s, side, 60 + i * 25);
       const mq = buildMosque(P.x, P.z, -this.dir(s), i);
+      this.mosques.push({ x: P.x, z: P.z, h: 20 });
       mq.traverse((o) => { if (o.isMesh) { o.castShadow = shadows; o.receiveShadow = shadows; } });
       mergeStatic(mq);
       group.add(mq);
