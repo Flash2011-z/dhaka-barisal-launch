@@ -73,6 +73,8 @@ export const TEXT = {
     w_youPass: 'You passed {name}!',
     w_dhal: 'Into the Dhaleshwari.',
     w_pier: 'You hit a bridge pier! Go through the wide middle span.',
+    w_hitMoored: 'You hit a launch tied up at the ghat! Keep clear of the berths.',
+    w_obstacle: 'You hit something by the bank! The hull is damaged.',
     via_chandpur: 'via Postogola, Munshiganj, the Meghna',
     via_barisal: 'Overnight, via the lower Meghna, Hizla, the Kirtankhola',
     g_title_cb: 'Chandpur · boarding',
@@ -167,10 +169,12 @@ export const TEXT = {
     pts: '{n} pts',
 
     sunk_title: 'The launch capsized',
+    sunk_title_hull: 'The launch sank',
     sunk_body: 'You had {n} people on a launch licensed for {c}. One hard turn in rough water was enough. Overloading has cost many lives on Bangladesh’s rivers. Real captains face this choice on every trip, and the safe choice is to leave people on the ghat.',
     sunk_hull: 'The collisions holed the hull and the launch went down with {n} people on board. Collisions with cargo vessels and bulkheads have sunk real launches on Bangladesh’s rivers. Slow down, use the horn, and give big vessels room.',
     sunk_safety: 'Travelling by launch? Avoid an overcrowded one, find out where the life jackets are, and stay off the roof in a storm.',
     sunk_try: 'Try again',
+    sunk_roll: 'She rolled over in the rough water with {n} people on board. A hard turn at speed in big waves or a storm can be too much even for a launch within her licence. Slow down in rough water and ease the wheel.',
 
     paused: 'Paused', resume: 'Resume', quit: 'Quit to menu',
     loading: 'Loading the river…'
@@ -249,6 +253,8 @@ export const TEXT = {
     w_youPass: 'আপনি {name}-কে পেছনে ফেলেছেন!',
     w_dhal: 'ধলেশ্বরীতে ঢুকলাম।',
     w_pier: 'সেতুর পিলারে ধাক্কা! মাঝের চওড়া ফাঁক দিয়ে যান।',
+    w_hitMoored: 'ঘাটে বাঁধা লঞ্চে ধাক্কা! ঘাটের লঞ্চগুলো থেকে দূরে থাকুন।',
+    w_obstacle: 'পাড়ের কাছে কিছুতে ধাক্কা! খোলের ক্ষতি হয়েছে।',
     via_chandpur: 'পোস্তগোলা, মুন্সীগঞ্জ, মেঘনা হয়ে',
     via_barisal: 'রাতের যাত্রা, নিম্ন মেঘনা, হিজলা, কীর্তনখোলা হয়ে',
     g_title_cb: 'চাঁদপুর · যাত্রী উঠছে',
@@ -343,10 +349,12 @@ export const TEXT = {
     pts: '{n} পয়েন্ট',
 
     sunk_title: 'লঞ্চ ডুবে গেছে',
+    sunk_title_hull: 'লঞ্চ ডুবে গেছে',
     sunk_body: '{c} জনের লাইসেন্সের লঞ্চে আপনি {n} জন তুলেছিলেন। উত্তাল পানিতে একটা জোরালো মোড়ই যথেষ্ট ছিল। অতিরিক্ত যাত্রীর কারণে বাংলাদেশের নদীতে অনেক প্রাণ গেছে। সত্যিকারের ক্যাপ্টেনদের প্রতিটি যাত্রায় এই সিদ্ধান্ত নিতে হয়, আর নিরাপদ সিদ্ধান্ত হলো বাড়তি যাত্রী ঘাটেই রেখে যাওয়া।',
     sunk_hull: 'বারবার ধাক্কায় খোল ফেটে {n} জন যাত্রী নিয়ে লঞ্চ ডুবে গেছে। বাংলাদেশের নদীতে মালবাহী জাহাজ আর বাল্কহেডের ধাক্কায় সত্যিই লঞ্চ ডুবেছে। গতি কমান, হর্ন দিন, বড় নৌযানকে জায়গা দিন।',
     sunk_safety: 'লঞ্চে যাচ্ছেন? অতিরিক্ত ভিড়ের লঞ্চ এড়িয়ে চলুন, লাইফ জ্যাকেট কোথায় আছে জেনে নিন, আর ঝড়ের সময় ছাদে থাকবেন না।',
     sunk_try: 'আবার চেষ্টা',
+    sunk_roll: 'উত্তাল পানিতে {n} জন যাত্রী নিয়ে লঞ্চ উল্টে গেছে। বড় ঢেউ বা ঝড়ের মধ্যে জোরে চলতে চলতে হঠাৎ মোড় নিলে লাইসেন্সের মধ্যে থাকা লঞ্চও টিকতে পারে না। উত্তাল পানিতে গতি কমান, আস্তে হাল ঘোরান।',
 
     paused: 'থামানো', resume: 'চালিয়ে যান', quit: 'মেনুতে ফিরুন',
     loading: 'নদী তৈরি হচ্ছে…'

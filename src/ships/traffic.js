@@ -133,8 +133,13 @@ export class Traffic {
       const predicted = this.river.center(v.s) + (px - this.river.center(ps)) + Math.tan(heading) * ds;
       if (Math.abs(vx - predicted) > 70) continue;
       const away = vx >= predicted ? 1 : -1;
-      // the crew react after a moment (a big bulkhead is slower to answer than a boatman)
-      if (!v.horned) {
+      // the crew react after a moment (a big bulkhead is slower to answer than a boatman).
+      // A vessel already warned (by the rival's horn, a bump, or giving way earlier) still answers the
+      // player's horn when it is heading back into the player's line.
+      const pOff = predicted - this.river.center(v.s);
+      const aim = v.pendingOff ?? v.targetOff;
+      const inTheWay = Math.abs(aim - pOff) < 45 + v.beam;
+      if (!v.horned || (inTheWay && !(v.reactT > 0))) {
         v.pendingOff = v.off + away * (60 + v.beam * 2);
         v.reactT = (v.kind === 'bulk' ? 0.7 : 0.4) + this.r() * 0.7;
       }
@@ -162,9 +167,16 @@ export class Traffic {
     const river = this.river;
     // the player's launch, as points across the river (lat = offset from the centre line)
     // (at speed the player must use the horn; when manoeuvring slowly, everyone gives way)
+    // A launch backing out or swinging round sweeps across the channel, so where she will be in the next
+    // few seconds counts too, not only where she is now.
     const pc = [];
     for (const b of [player, this.rival]) {
-      if (b && Math.abs(b.v) < 5) for (const c of b.circles()) pc.push({ s: -c.z, lat: c.x - river.center(-c.z), r: c.r });
+      if (!b || Math.abs(b.v) >= 5) continue;
+      const vx = b.fwdX * b.v + Math.cos(b.heading) * b.side, vs = -(b.fwdZ * b.v + Math.sin(b.heading) * b.side);
+      for (const T of [0, 4, 8]) {
+        if (T && Math.hypot(vx, vs) < 0.5) break;
+        for (const c of b.circles()) { const s = -c.z + vs * T, x = c.x + vx * T; pc.push({ s, lat: x - river.center(s), r: c.r }); }
+      }
     }
     for (const v of this.list) {
       v.hitCD = Math.max(0, v.hitCD - dt);

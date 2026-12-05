@@ -213,7 +213,7 @@ export class Bridge {
       for (const z of [-3.6, 0, 3.6]) {
         v.set(x, 0, z);
         g.localToWorld(v);
-        this.circles.push({ x: v.x, s: -v.z, r: 2.1 });
+        this.circles.push({ x: v.x, s: -v.z, r: 2.1, pier: true });
       }
     }
     return g;

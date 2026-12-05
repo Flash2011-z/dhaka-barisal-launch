@@ -26,6 +26,12 @@ export class HUD {
 
   clearCache() { for (const k in cache) delete cache[k]; }
 
+  // forget the last trip's messages and title cards (quitting to the menu, or sailing again)
+  clearMessages() {
+    this.titleQ = []; this.titleT = 0; $('title').className = '';
+    this.toastT = 0; this.toastPri = 0; $('toast').className = '';
+  }
+
   toast(msg, kind = '', sec = 3.5, pri = 1) {
     if (this.toastT > 0 && pri < this.toastPri) return;
     const el = $('toast');
@@ -204,8 +210,8 @@ export class HUD {
 
   sunk(d) {
     setHTML('sunkCard', `
-      <h2>${esc(t('sunk_title'))}</h2>
-      <p>${esc(t(d.cause === 'hull' ? 'sunk_hull' : 'sunk_body', { n: num(d.pax), c: num(d.cap) }))}</p>
+      <h2>${esc(t(d.cause === 'hull' ? 'sunk_title_hull' : 'sunk_title'))}</h2>
+      <p>${esc(t(d.cause === 'hull' ? 'sunk_hull' : d.over ? 'sunk_body' : 'sunk_roll', { n: num(d.pax), c: num(d.cap) }))}</p>
       <p class="mut">${esc(t('sunk_safety'))}</p>
       <button id="sunkAgain" class="p big">${esc(t('sunk_try'))}</button>
       <button id="sunkMenu">${esc(t('res_menu'))}</button>`);

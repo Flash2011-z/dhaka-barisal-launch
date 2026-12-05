@@ -32,6 +32,8 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const FUEL_POWER = { '-1': 0.45, 0: 0.06, 1: 0.35, 2: 0.7, 3: 1.2 };
 const FUEL_RATE = 190;        // taka per second at power 1 for a 75 m launch
 const REPAIR_PER_PCT = 1500;  // taka per percent of hull damage
+// the most hull one knock can take: a hard hit hurts badly, but a sound launch survives a single one
+const MAX_HIT = { bank: 20, pier: 30, vessel: 38 };
 const GANGWAY_RATE = 70;      // passengers boarding per game minute
 
 const CAM_MODES = ['chase', 'high', 'bridge', 'wingL', 'wingR'];
@@ -251,7 +253,7 @@ export class Game {
     scene.add(m);
     sl.m = m; sl.spec = spec;
     // four circles along the hull (kept in the shared obstacle list, updated in place on a swap)
-    if (!sl.obs) { sl.obs = [0, 1, 2, 3].map(() => ({ x: 0, s: 0, r: 1 })); this.obstacles.push(...sl.obs); }
+    if (!sl.obs) { sl.obs = [0, 1, 2, 3].map(() => ({ x: 0, s: 0, r: 1, launch: true })); this.obstacles.push(...sl.obs); }
     const h = -m.rotation.y;
     sl.obs.forEach((o, i) => {
       const off = (i / 3 - 0.5) * (spec.len - spec.beam);
@@ -413,6 +415,7 @@ export class Game {
     this.input.enabled = false;
     show('hud', false); show('ghatUI', false); show('results', false); show('sunk', false);
     show('menu', true);
+    this.hud.clearMessages();
     this.setupRun();
     this.renderMenu();
     Sound.set({ engine: 0.1, water: 0.3, crowd: 0.4, rpm: 0.1 });
@@ -662,7 +665,8 @@ export class Game {
   }
 
   updateIdle(dt) {
-    // the rival and traffic keep moving gently behind menus
+    // the rival and traffic keep moving gently behind menus; after you dock, the rival carries on to her berth
+    if (this.state === 'results' && this.R.rivalLeft) this.stepRival(dt);
     this.traffic.update(dt, this.clockT, this.player, 0.2);
   }
 
@@ -916,7 +920,7 @@ export class Game {
       this.collide(dt);
     }
     // coaching while the player backs out of the berth
-    if (R.undockStage === 1 && Math.hypot(p.x - R.berthX, p.s - R.berthS) > p.len + 6) {
+    if (R.undockStage === 1 && Math.hypot(p.x - R.berthX, p.s - R.berthS) > p.len + 22) {
       R.undockStage = 2;
       const rel = Math.atan2(Math.sin(river.dir(p.s) - p.heading), Math.cos(river.dir(p.s) - p.heading));
       this.hud.toast(t('v_clear', { d: t(rel > 0 ? 'dir_R' : 'dir_L') }), 'good', 6, 2);
@@ -1063,12 +1067,16 @@ export class Game {
     R.bankCD = Math.max(0, R.bankCD - dt);
     R.groundCD = Math.max(0, R.groundCD - dt);
     const circles = p.circles();
+    R.wallTouchNow = false;
     // banks and pontoons
     const hitWall = (sgn, rel, pontoon, impactIn) => {
       const impact = impactIn ?? Math.max(0, sgn * Math.sin(rel) * p.v + Math.abs(p.side) * 0.5);
-      if (impact > 1.6 && R.bankCD <= 0) {
+      // a fresh knock does damage; leaning against the bank or the pontoon afterwards only scrapes
+      const fresh = this.clockT - (R.wallTouch ?? -9) > 0.6;
+      R.wallTouchNow = true;
+      if (impact > 1.6 && R.bankCD <= 0 && fresh) {
         R.bankCD = 2;
-        R.hull -= impact * 2.2;
+        R.hull -= Math.min(MAX_HIT.bank, impact * 2.2);
         R.comfort -= impact * 2;
         p.kick += -sgn * impact * 0.015;
         Sound.crash(impact / 6);
@@ -1132,8 +1140,11 @@ export class Game {
         p.yawRate *= 0.85;
       }
     }
+    if (R.wallTouchNow) R.wallTouch = this.clockT;
     // bridge piers and landing stages
     R.pierCD = Math.max(0, R.pierCD - dt);
+    let touching = false;
+    const freshPier = this.clockT - (R.pierTouch ?? -9) > 0.6;
     for (const o of this.obstacles) {
       if (Math.abs(o.s - p.s) > p.len) continue;
       for (const c of circles) {
@@ -1142,21 +1153,25 @@ export class Game {
         const nx = dx / d, nz = dz / d;
         p.x += nx * (min - d);
         p.s -= nz * (min - d);
+        touching = true;
         // how hard we ran into it: speed along the line into the obstacle
         const impact = Math.max(0, -(p.fwdX * nx + p.fwdZ * nz) * p.v) + Math.abs(p.side) * 0.5;
         this.drag = Math.max(this.drag, impact > 1.6 ? 1.4 : 0.3);
+        // only a fresh knock does damage: pushing on against it (engine still ahead) just grinds to a stop
+        if (!freshPier) { if (impact > 1) p.v *= Math.max(0, 1 - 4 * dt); break; }
         if (impact > 1.6 && R.pierCD <= 0) {
           R.pierCD = 2;
-          R.hull -= impact * 2.2;
+          R.hull -= Math.min(MAX_HIT.pier, impact * 2.2);
           R.comfort -= impact * 2.5;
           p.kick += (nx * Math.cos(p.heading) + nz * Math.sin(p.heading)) * impact * 0.02;
           p.v *= 0.4;
           Sound.crash(impact / 6);
-          this.hud.toast(t('w_pier'), 'warn', 3, 3);
+          this.hud.toast(t(o.pier ? 'w_pier' : o.launch ? 'w_hitMoored' : 'w_obstacle'), 'warn', 3, 3);
         }
         break;
       }
     }
+    if (touching) R.pierTouch = this.clockT;
     // other vessels
     // push the player clear of another hull: the deepest overlap first, a few passes so that
     // a hull touching along its length (alongside, or lying across her) is fully cleared
@@ -1189,7 +1204,13 @@ export class Game {
         v.off += away * (v.kind === 'boat' ? 1.5 : 0.5);
         v.targetOff = v.off + away * 40;
         v.horned = true;
-        if (v.hitCD > 0) return;
+        // a vessel that ran into her throttles back (instead of grinding on along her side); one she ran
+        // into from behind keeps going, so it does not stop dead in front of her
+        if (v.kind !== 'boat' && Math.sign(p.s - v.s) === v.dir) v.ease = Math.min(v.ease ?? 1, 0.25);
+        // only a fresh knock counts: two hulls still pressed together after it do no more damage
+        const fresh = this.clockT - (v.touchT ?? -9) > 0.6;
+        v.touchT = this.clockT;
+        if (!fresh || v.hitCD > 0) return;
         // how fast the two hulls are really closing on each other (a scrape alongside barely counts)
         const tv = v.v * (v.ease ?? 1) * (v.cross ? 0.15 : 1);
         const rvx = p.fwdX * p.v - Math.sin(v.heading) * tv, rvz = p.fwdZ * p.v + Math.cos(v.heading) * tv;
@@ -1198,7 +1219,7 @@ export class Game {
         v.hitCD = 2.5;
         const big = v.kind !== 'boat';
         const rel = Math.max(1, closing);
-        R.hull -= big ? rel * 2.6 : rel * 0.15;
+        R.hull -= big ? Math.min(MAX_HIT.vessel * (v.kind === 'trawler' ? 0.7 : 1), rel * 2.6) : rel * 0.15;
         R.comfort -= big ? rel * 2.2 : 3;
         if (!big) R.boatHits++;
         p.kick += nx * rel * (big ? 0.02 : 0.006);
@@ -1215,10 +1236,12 @@ export class Game {
         const rvx = p.fwdX * p.v - rv.fwdX * rv.v, rvz = p.fwdZ * p.v - rv.fwdZ * rv.v;
         const closing = Math.max(0, -(rvx * nx + rvz * nz));
         this.drag = Math.max(this.drag, closing > 1.2 ? 1.4 : 0.4);
-        if (closing < 1.2 || (this.rivalHitCD || 0) > this.clockT) return;
+        const fresh = this.clockT - (this.rivalTouchT ?? -9) > 0.6;
+        this.rivalTouchT = this.clockT;
+        if (!fresh || closing < 1.2 || (this.rivalHitCD || 0) > this.clockT) return;
         this.rivalHitCD = this.clockT + 2.5;
         const rel = Math.max(1, closing + 1);
-        R.hull -= rel * 2;
+        R.hull -= Math.min(MAX_HIT.vessel, rel * 2);
         R.comfort -= rel * 2;
         p.kick += nx * rel * 0.02;
         p.v *= 0.4;
@@ -1256,7 +1279,7 @@ export class Game {
     if (R.sinkT > 6.5 && !R.sunkShown) {
       R.sunkShown = true;
       save.sunk++; save.runs++; persist();
-      this.hud.sunk({ pax: R.boarded, cap: p.spec.capacity, cause: R.sinkCause });
+      this.hud.sunk({ pax: R.boarded, cap: p.spec.capacity, cause: R.sinkCause, over: R.lf > 1.05 });
       show('sunk', true);
       $('sunkAgain').onclick = () => { show('sunk', false); this.again(); };
       $('sunkMenu').onclick = () => this.toMenu();
@@ -1302,7 +1325,6 @@ export class Game {
     });
     setTimeout(() => {
       if (this.state !== 'results') return;
-      this.hud.toast(t(this.leg.text.docked), 'good', 2, 3);
       show('results', true);
       show('hud', false);
       $('resAgain').onclick = () => { show('results', false); this.again(); };
@@ -1313,6 +1335,7 @@ export class Game {
   }
 
   again() {
+    this.hud.clearMessages();
     this.setupRun();
     this.startGhat();
   }
