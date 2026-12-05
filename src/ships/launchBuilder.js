@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeStatic, fixNormals } from '../world/merge.js';
 import { mat } from '../world/mats.js';
 import { buildCrowd } from '../world/people.js';
+import { addStern, addLifeRafts, addWaterTanks, flagMaterial } from './launchFittings.js';
 import { ledMaterial, navLights, searchBeam, lamp } from './nightLights.js';
 
 // Builds a Bangladeshi river launch (multi-deck passenger vessel) from a spec in data/launches.js.
@@ -649,6 +650,7 @@ function ledStrip(halfW, zCentre, zAft, y, matl, segLen) {
 //   - open, rounded balconies at the front with railings and ceilings full of coloured lights
 const BAND = 0.7;    // the deck edge
 const REC = 1.5;     // the walkway between the outer wall and the cabins
+const GALLERY = 2.2; // the open stern gallery behind the cabins on every deck
 const OPEN_STYLES = {
   adventure: { w: 1.92, bay: 2.36, rad: 0.42, b0: 0.1, t0: 0.06, shape: 'rr' },
   mkhan: { w: 1.42, bay: 1.74, rad: 0.6, b0: 0.08, t0: 0.06, shape: 'rr' },
@@ -961,12 +963,24 @@ function buildDecks3D(spec, body, ctx) {
       }
     }
     // the cabins behind the walkway: doors and windows
+    // they stop short of the stern, leaving an open gallery across the after end of every deck
     const wi = w - 2 * REC, foreI = fore + (i === 0 ? REC : REC + 1.8);
-    const lenI = aft - 0.3 - foreI;
+    const lenI = aft - GALLERY - foreI;
     const inner = roundedBlock(wi, Hf, lenI, y, foreI, [cabM, cabM, underM, floorM]);
     scaleU(inner.children[0].geometry, Math.max(0.1, lenI - wi / 2) / CAB_TILE);
     scaleU(inner.children[1].geometry, Math.PI * wi / 2 / CAB_TILE);
     body.add(inner);
+    // the stern gallery: a railing across the after end (the main deck's runs on to the transom rail)
+    // and passengers leaning on it, watching the wake
+    if (i > 0) {
+      const sr = new THREE.Mesh(scaleU(new THREE.PlaneGeometry(w - 0.5, 1.05), w - 0.5), railM);
+      sr.position.set(0, y + 0.525, aft - 0.08);
+      body.add(sr);
+    }
+    for (let x = -r + 1.0; x < r - 0.9; x += 1.15) {
+      const z = (i === 0 ? hl - 1.0 : aft - 0.55) - rand() * (i === 0 ? 0.5 : GALLERY - 1.0);
+      spots.push({ x: x + (rand() - 0.5) * 0.4, y: i === 0 ? Math.max(y, ctx.sheer(-z)) : y, z, rot: (rand() - 0.5) * 1.2 });
+    }
     if (i === 0) {
       // the main deck's front is closed: a white wall
       const fr = new THREE.Mesh(new THREE.CylinderGeometry(r, r, Hf, 32, 1, true, Math.PI / 2, Math.PI), white);
@@ -1239,10 +1253,7 @@ export function buildLaunch(spec, opts = {}) {
   const radar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.15, 0.3), mat('#e8e8e8'));
   radar.position.set(0, topY + 6.2, mastZ);
   body.add(radar);
-  const fc = canvas(60, 36), fx = fc.getContext('2d');
-  fx.fillStyle = '#006a4e'; fx.fillRect(0, 0, 60, 36);
-  fx.fillStyle = '#f42a41'; fx.beginPath(); fx.arc(27, 18, 11, 0, 7); fx.fill();
-  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.08), new THREE.MeshStandardMaterial({ map: tex(fc), side: THREE.DoubleSide }));
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.08), flagMaterial());
   flag.position.set(0, topY + 6.8, mastZ + 0.95);
   flag.rotation.y = Math.PI / 2;
   body.add(flag);
@@ -1258,6 +1269,32 @@ export function buildLaunch(spec, opts = {}) {
     body.add(top);
     stacks.push(top);
   }
+  // the stern: a railing along the top of the transom, rudders, the name on the transom, the stern flag
+  const hw0 = planHalfWidth(-hl, hl, B / 2), yStern = sheer(-hl);
+  if (detail) {
+    const sr = new THREE.Mesh(scaleU(new THREE.PlaneGeometry(2 * hw0 - 0.3, 1.05), 2 * hw0 - 0.3), railMaterial());
+    sr.position.set(0, yStern + 0.525, hl - 0.12);
+    body.add(sr);
+  } else {
+    const rl = new THREE.Mesh(new THREE.BoxGeometry(2 * hw0 - 0.3, 0.08, 0.08), redRail);
+    rl.position.set(0, yStern + 1.05, hl - 0.12);
+    body.add(rl);
+    for (let x = -hw0 + 0.2; x <= hw0 - 0.2; x += 1.6) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.05, 0.06), railM);
+      post.position.set(x, yStern + 0.52, hl - 0.12);
+      body.add(post);
+    }
+  }
+  addStern(body, spec, { hl, sheer, hw0, topY, topAft, detail });
+  // life rafts in racks along both roof edges, between the top cabin and the canopy
+  const raftZ0 = whFore + whL + 1.2, raftZ1 = topAft - roofLen * 0.45 - 0.4;
+  addLifeRafts(body, spec, { topY, x: topW / 2 - 0.85, z0: raftZ0, z1: raftZ1, detail });
+  // black water tanks on the top cabin roof, behind the name board
+  const tx = whW / 2 - (detail ? 0.95 : 0.8), tz = whFore + whL - (detail ? 1.4 : 1.1);
+  const tankSpots = [[-tx, tz], [tx, tz]];
+  if (detail) tankSpots.push([seed % 2 ? tx : -tx, tz - 1.5]);
+  addWaterTanks(body, { y: topY + 2.4, spots: tankSpots, detail });
+
   // LED strips round the roof edge and the wheelhouse
   leds.push(ledStrip(topW / 2 - 0.1, topFore + topW / 2, topAft, topY + 1.12, ledM, ledSeg));
   leds.push(ledStrip(whW / 2 + 0.1, whFore + whW / 2, whFore + whL, topY + 2.45, ledM, ledSeg));
@@ -1304,7 +1341,13 @@ export function buildLaunch(spec, opts = {}) {
       const half = Math.max(0.3, planHalfWidth(v, hl, B / 2) - 0.9);
       return { x: (r() * 2 - 1) * half, y: sheer(v), z: -v };
     }
-    return { x: (r() - 0.5) * (topW - 1.6), y: topY + 0.05, z: roofZ0 + r() * (roofZ1 - roofZ0) };
+    if (i % 12 === 1) {
+      // at the stern rail on the main deck, watching the wake
+      const z = hl - 0.5 - r() * 0.8;
+      return { x: (r() * 2 - 1) * (hw0 - 0.9), y: sheer(-z), z, rot: (r() - 0.5) * 1.2 };
+    }
+    // on the roof, clear of the life-raft racks along the edges
+    return { x: (r() - 0.5) * (topW - 3.2), y: topY + 0.05, z: roofZ0 + r() * (roofZ1 - roofZ0) };
   }, r, { shadows: !!opts.shadows });
   extra.userData.count(0);
   extra.userData.keep = true;

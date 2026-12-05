@@ -6,9 +6,11 @@ import { buildTowns } from './city.js';
 import { mergeStatic } from './merge.js';
 import { Plumes } from './smoke.js';
 import { buildCrowd } from './people.js';
+import { RIVERS } from '../data/rivers.js';
 
 // The river for one leg. Distance along the leg is s (metres); the world z is -s.
-// The centreline wanders left and right as a sum of sine waves; the width comes from the leg data.
+// The centreline and width come from the real river (src/data/rivers.js, built from OpenStreetMap by
+// tools/osm/build-rivers.mjs). A leg without map data falls back to a sum of sine waves and a width table.
 
 function lerpTable(table, u) {
   if (u <= table[0][0]) return table[0][1];
@@ -23,12 +25,19 @@ function lerpTable(table, u) {
   return table[table.length - 1][1];
 }
 
+function bendX(bends, s) {
+  let x = 0;
+  for (const [a, w, p] of bends) x += a * (Math.sin((2 * Math.PI * s) / w + p) - Math.sin(p));
+  return x;
+}
+
 export { rng };
 
 export class River {
   constructor(leg) {
     this.leg = leg;
     this.L = leg.length;
+    this.path = RIVERS[leg.path || leg.id] || null;
     this.chars = leg.chars.map((c) => {
       const s = c.at * this.L;
       return { s, x: this.center(s) + c.side * this.width(s), len: c.len, wid: c.wid, ang: this.dir(s) };
@@ -36,19 +45,36 @@ export class River {
   }
 
   u(s) { return s / this.L; }
-  // bends fade out near both ghats, so the river runs straight past the pontoons
-  fade(s) {
+  // bends fade out near both ghats, so the river runs straight past the pontoons.
+  // s is measured from the start of a stretch of river L metres long.
+  fade(s, L = this.L) {
     const sm = (k) => { k = Math.max(0, Math.min(1, k)); return k * k * (3 - 2 * k); };
-    return sm((s - 120) / 450) * (1 - sm((s - (this.L - 650)) / 520));
+    return sm((s - 120) / 450) * (1 - sm((s - (L - 650)) / 520));
   }
+  // smooth (Catmull-Rom) lookup in a table sampled every path.step metres
+  sampleRow(row, s) {
+    const P = this.path, f = (s - P.start) / P.step, n = row.length;
+    const i = Math.max(0, Math.min(n - 2, Math.floor(f))), t = Math.max(0, Math.min(1, f - i));
+    const p0 = row[Math.max(0, i - 1)], p1 = row[i], p2 = row[i + 1], p3 = row[Math.min(n - 1, i + 2)];
+    const t2 = t * t, t3 = t2 * t;
+    return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t3);
+  }
+  // the real river shape when there is map data for the leg. Otherwise sine-wave bends: a voyage made of
+  // several legs (see joinLegs) keeps each leg's own bends, and the river runs straight past the ghat
+  // between two legs, as it does past the ghats at either end
   center(s) {
+    if (this.path) return this.sampleRow(this.path.x, s);
+    if (!this.leg.segments) return bendX(this.leg.bends, s) * this.fade(s);
     let x = 0;
-    for (const [a, w, p] of this.leg.bends) x += a * (Math.sin((2 * Math.PI * s) / w + p) - Math.sin(p));
-    return x * this.fade(s);
+    for (const g of this.leg.segments) {
+      const ls = s - g.s0;
+      if (ls > -200 && ls < g.L + 200) x += bendX(g.bends, ls) * this.fade(ls, g.L);
+    }
+    return x;
   }
   slope(s) { return (this.center(s + 1) - this.center(s - 1)) / 2; }
   dir(s) { return Math.atan(this.slope(s)); }
-  width(s) { return lerpTable(this.leg.width, this.u(s)); }
+  width(s) { return this.path ? this.sampleRow(this.path.w, s) : lerpTable(this.leg.width, this.u(s)); }
   // the river's current (m/s, flowing downstream): gentle on the Buriganga, strong on the Meghna, slack
   // near the banks and in the lee of Chandpur ghat (it lies in the mouth of the Dakatia, out of the main stream)
   current(s, x) {
@@ -537,7 +563,7 @@ export class River {
               push(cows, Q.x, groundAt(dd), Q.z, 1, 1, 1, r() * 6.28, ['#f0ece2', '#8a5a3a', '#2b2622', '#c9a27a', '#6e4a32'][Math.floor(r() * 5)]);
             }
           }
-        } else if (u < 0.94 && s > 700 && s < this.L * 0.72) {
+        } else if (u < 0.94 && s > 700 && s < this.L * (this.leg.kilnsTo ?? 0.72)) {
           // a brick kiln, as all along the rivers south of Dhaka: a tall tapered chimney trailing smoke,
           // the long low kiln mound, and stacks of fresh bricks drying round it
           const d = 110 + r() * 330;

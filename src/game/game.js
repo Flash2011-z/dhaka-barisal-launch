@@ -21,6 +21,7 @@ import { buildGhat } from '../world/ghat.js';
 import { buildLaunch, setRouteBoard } from '../ships/launchBuilder.js';
 import { Boat } from '../ships/physics.js';
 import { Traffic, RivalAI } from '../ships/traffic.js';
+import { pontoonPush } from '../ships/solids.js';
 import { Undock } from '../ships/undock.js';
 import { HUD, show } from '../ui/hud.js';
 
@@ -54,7 +55,7 @@ export class Game {
     this.camera.layers.enable(1);   // layer 1: wakes and floating things that the water does not reflect
     if (this.high) {
       // reflections in the water, and a soft glow around lights (strongest at night)
-      if (this.quality === 'high') this.mirror = new WaterMirror(0.5);
+      if (this.quality === 'high') { this.mirror = new WaterMirror(0.5); this.mirrorOn = true; }
       const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: this.quality === 'high' ? 4 : 2 });
       this.composer = new EffectComposer(this.renderer, rt);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -136,12 +137,25 @@ export class Game {
       scene.add(g);
     }
     this.ghats = [{ g: this.fromGhat, len: A.len, side }, { g: this.toGhat, len: B.len, side: sideB }];
-    for (const gh of [this.fromGhat, this.toGhat]) gh.traverse((o) => { if (o.isMesh) { o.castShadow = this.high; o.receiveShadow = this.high; } });
+    // a long voyage passes the ghats between its legs (Chandpur on the way to Barisal): the pontoon, its
+    // crowd and lights, and launches lying at it. You sail past; they are solid like any other ghat.
+    this.stopGhats = (leg.stops || []).map((st) => {
+      const G = st.ghat, s = st.at * river.L + 45;
+      const g = buildGhat({ len: G.len, side: st.side, crowd: this.quality === 'low' ? G.crowd / 2 : G.crowd, big: G.big, bn: G.bn, en: G.en, seed: G.seed });
+      g.userData.side = st.side;
+      g.position.set(river.edge(s, st.side), 0, -s);
+      g.rotation.y = -river.dir(s);
+      g.updateMatrixWorld(true);
+      scene.add(g);
+      this.ghats.push({ g, len: G.len, side: st.side });
+      return { g, s, side: st.side, def: G, slots: (st.next?.origin?.slots || []).slice(0, this.quality === 'low' ? 3 : 6) };
+    });
+    for (const gh of [this.fromGhat, this.toGhat, ...this.stopGhats.map((x) => x.g)]) gh.traverse((o) => { if (o.isMesh) { o.castShadow = this.high; o.receiveShadow = this.high; } });
     // keep trees and houses off the ghats, the landmarks and the bridge approaches
     const L = river.L;
     const avoid = [
       // the pontoons, and the terminal building behind them; the city comes right up behind
-      ...[[side, this.fromS, A], [sideB, this.toS, B]].flatMap(([sd, s, g]) => [
+      ...[[side, this.fromS, A], [sideB, this.toS, B], ...this.stopGhats.map((x) => [x.side, x.s, x.def])].flatMap(([sd, s, g]) => [
         { side: sd, s0: s - g.len / 2 - 15, s1: s + g.len / 2 + 15, d: 46 },
         { side: sd, s0: s - (g.big ? 95 : 40), s1: s + (g.big ? 95 : 40), d: g.big ? 92 : 64 }
       ])
@@ -207,8 +221,24 @@ export class Game {
       this.moored.push(m);
       this.mooredSrc.push(m);
     }
+    // launches lying nose-in at the ghats on the way
+    this.mooredStops = this.stopGhats.map((st) => {
+      const list = [];
+      st.slots.forEach((s, i) => {
+        const src = this.mooredSrc[(i + 3) % this.mooredSrc.length], ud = src.userData;
+        src.userData = {}; const m = src.clone(); src.userData = ud;
+        const len = ud.length || 70, beam = ud.beam || 12;
+        const edge = this.ghatPoint(st.g, st.s, st.s + s, 0);
+        m.position.set(edge.x - st.side * (len / 2 + 0.6), 0, -edge.s);
+        m.rotation.y = -(st.side > 0 ? Math.PI / 2 : -Math.PI / 2) - river.dir(st.s);
+        m.userData.length = len; m.userData.beam = beam;
+        scene.add(m);
+        list.push(m);
+      });
+      return { s: st.s, g: st.g, list };
+    });
     // the moored launches are solid
-    for (const m of this.moored) {
+    for (const m of [...this.moored, ...this.mooredStops.flatMap((x) => x.list)]) {
       const h = -m.rotation.y, n = 4, ud = m.userData;
       const len = ud.length || 70, beam = ud.beam || 12;
       for (let i = 0; i < n; i++) {
@@ -218,7 +248,9 @@ export class Game {
     }
     this.traffic = new Traffic(scene, river, leg);
     this.traffic.obstacles = this.obstacles;
-    this.traffic.keepClear = [{ s0: this.fromS - 260, s1: this.fromS + 260, side, d: 150 }, { s0: this.toS - 320, s1: this.toS + 200, side: sideB, d: 110 }];
+    this.traffic.ghats = this.ghats;
+    this.traffic.keepClear = [{ s0: this.fromS - 260, s1: this.fromS + 260, side, d: 150 }, { s0: this.toS - 320, s1: this.toS + 200, side: sideB, d: 110 },
+      ...this.stopGhats.map((x) => ({ s0: x.s - 300, s1: x.s + 300, side: x.side, d: 130 }))];
     this.traffic.bridges = this.bridges;
     this.traffic.shadows = this.high;
 
@@ -303,6 +335,7 @@ export class Game {
     Object.assign(this.player, { x: pb.x, s: pb.s, heading: pb.h });
     Object.assign(this.rival, { x: rb.x, s: rb.s, heading: rb.h });
     this.ai = new RivalAI(this.rival, river);
+    this.traffic.rivalAI = this.ai;
     this.ai.bridges = this.bridges;
     this.ai.berth = this.berth(this.toGhat, this.toS, river.L + 92, rspec);
     this.dockBerth = this.berth(this.toGhat, this.toS, river.L, spec);
@@ -426,40 +459,69 @@ export class Game {
   }
 
   // ---------------- per-frame ----------------
-  // Keep the game smooth on slow phones. Only if it stays clearly slow (under 30 fps for a few seconds) does
-  // it step down: first the shadows, then a little resolution, then the glow, then a little more resolution
-  // (never below 70%). When frames are fast again for a while it steps back up. Settings can switch it off.
+  // Keep the game smooth on slow phones. Only if it stays clearly slow (under 28 fps for a few seconds) does
+  // it step down; very slow (under 18 fps) skips a step. The steps depend on the chosen quality (see qLevels):
+  // the water reflection goes first on High, then shadows, then a little resolution, then the glow, then
+  // more resolution. When frames are fast again for a while it steps back up. The level it settles on is
+  // remembered, so the next trip starts there instead of stuttering while it finds it again.
+  // 28, not 30: phones in battery saver run at 30 fps and would otherwise step down on every small dip.
+  // Settings can switch it off.
   adapt(raw) {
     if (this.paused || document.hidden || raw > 0.5) { this.adaptT = 0; this.adaptSum = 0; this.adaptN = 0; return; }
     if (this.state !== 'voyage' && this.state !== 'ghat') { this.adaptGrace = 6; return; }
     if (this.noAdapt || save.autoQ === false) { if (this.qLevel) this.setLevel(0); return; }
     // the first seconds of a trip are busy (loading shaders, building the ghat): do not judge them
-    if ((this.adaptGrace ?? 6) > 0) { this.adaptGrace = (this.adaptGrace ?? 6) - raw; return; }
+    if ((this.adaptGrace ?? 6) > 0) {
+      this.adaptGrace = (this.adaptGrace ?? 6) - raw;
+      // start from the level this phone settled on last time
+      const start = Math.min(save.qStart?.[this.quality] || 0, this.qLevels().length - 1);
+      if (!this.qStarted) { this.qStarted = true; if (start !== this.qLevel) this.setLevel(start); }
+      return;
+    }
     this.adaptT = (this.adaptT || 0) + raw; this.adaptSum = (this.adaptSum || 0) + raw; this.adaptN = (this.adaptN || 0) + 1;
     if (this.adaptT < 3) return;
     const fps = this.adaptN / this.adaptSum;
     this.adaptT = this.adaptSum = this.adaptN = 0;
     this.upCD = Math.max(0, (this.upCD || 0) - 3);
-    if (fps < 30 && this.qLevel < this.qLevels().length - 1) {
+    const top = this.qLevels().length - 1;
+    if (fps < 28 && this.qLevel < top) {
       // if we had just stepped up and it was too much, stay at this level for a minute
       if (this.justUp) this.upCD = 60;
       this.justUp = false;
-      this.setLevel(this.qLevel + 1);
+      this.fastT = 0;
+      this.setLevel(Math.min(top, this.qLevel + (fps < 18 ? 2 : 1)));
+      this.rememberLevel();
     } else if (fps > 50) {
       this.fastT = (this.fastT || 0) + 3;
-      if (this.fastT >= 9 && this.qLevel > 0 && this.upCD <= 0) { this.fastT = 0; this.justUp = true; this.setLevel(this.qLevel - 1); }
+      if (this.fastT >= 9 && this.qLevel > 0 && this.upCD <= 0) { this.fastT = 0; this.justUp = true; this.setLevel(this.qLevel - 1); this.rememberLevel(); }
     } else { this.fastT = 0; this.justUp = false; }
   }
 
-  // the steps, from the chosen quality down
+  rememberLevel() {
+    save.qStart = { ...(save.qStart || {}), [this.quality]: this.qLevel };
+    persist();
+  }
+
+  // the steps, from the chosen quality down. Each step must save something on this quality:
+  // Low has no shadows, glow or reflection, so it only steps down the resolution.
   qLevels() {
-    return [
-      { res: 1, shadows: true, bloom: true },
-      { res: 1, shadows: false, bloom: true },
-      { res: 0.85, shadows: false, bloom: true },
-      { res: 0.85, shadows: false, bloom: false },
-      { res: 0.7, shadows: false, bloom: false }
+    if (this.quality === 'low') {
+      return [
+        { res: 1, shadows: false, bloom: false, mirror: false },
+        { res: 0.85, shadows: false, bloom: false, mirror: false },
+        { res: 0.7, shadows: false, bloom: false, mirror: false }
+      ];
+    }
+    const L = [
+      { res: 1, shadows: true, bloom: true, mirror: true },
+      // the reflection draws the whole scene a second time: the biggest single saving
+      { res: 1, shadows: true, bloom: true, mirror: false },
+      { res: 1, shadows: false, bloom: true, mirror: false },
+      { res: 0.85, shadows: false, bloom: true, mirror: false },
+      { res: 0.85, shadows: false, bloom: false, mirror: false },
+      { res: 0.7, shadows: false, bloom: false, mirror: false }
     ];
+    return this.mirror ? L : L.slice(1);
   }
 
   setLevel(i) {
@@ -468,6 +530,8 @@ export class Game {
     const sh = this.high && L.shadows;
     if (this.sky.sun.castShadow !== sh) { this.sky.sun.castShadow = sh; this.renderer.shadowMap.enabled = sh; }
     if (this.bloom) this.bloom.enabled = L.bloom;
+    this.mirrorOn = !!(this.mirror && L.mirror);
+    if (!this.mirrorOn) this.water.userData.uniforms.uReflOn.value = 0;
     if (this.resScale !== L.res) { this.resScale = L.res; this.applyRes(); }
   }
 
@@ -493,7 +557,7 @@ export class Game {
       this.updateWorld(dt);
       this.hud.tick(dt);
     }
-    if (this.mirror) this.mirror.render(this.renderer, this.scene, this.camera, this.water);
+    if (this.mirrorOn) this.mirror.render(this.renderer, this.scene, this.camera, this.water);
     if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
     if (!this.shown) { this.shown = true; show('loading', false); }
@@ -507,7 +571,7 @@ export class Game {
       if (this.fpsT > 0.5) {
         const el = $('fps');
         el.classList.remove('hide');
-        el.textContent = `${Math.round(this.fpsN / this.fpsT)} fps · ${t(save.autoQ === false ? 'fpsFixed' : 'fpsAuto')} ${this.qLevel ? this.qLevel + '/4' : t('fpsFull')}${this.resScale < 1 ? ' · ' + Math.round(this.resScale * 100) + '%' : ''}${this.high && !this.sky.sun.castShadow ? ' · ' + t('fpsNoSh') : ''}`;
+        el.textContent = `${Math.round(this.fpsN / this.fpsT)} fps · ${t(save.autoQ === false ? 'fpsFixed' : 'fpsAuto')} ${this.qLevel ? this.qLevel + '/' + (this.qLevels().length - 1) : t('fpsFull')}${this.resScale < 1 ? ' · ' + Math.round(this.resScale * 100) + '%' : ''}${this.high && !this.sky.sun.castShadow ? ' · ' + t('fpsNoSh') : ''}${this.mirror && !this.mirrorOn ? ' · ' + t('fpsNoRefl') : ''}`;
         this.fpsN = 0; this.fpsT = 0;
       }
     } else $('fps')?.classList.add('hide');
@@ -602,6 +666,9 @@ export class Game {
       const s = -c.z, lat = c.x - river.center(s);
       const pen = Math.abs(lat) + c.r / Math.cos(river.dir(s)) - (river.width(s) / 2 - 3);
       if (pen > 0) { b.x -= Math.sign(lat) * pen; slow = Math.max(slow, 0.6); }
+      // ghat pontoons
+      const ph = pontoonPush(this.ghats, c.x, c.z, c.r);
+      if (ph) { b.x += ph.nx * ph.pen; b.s -= ph.nz * ph.pen; slow = Math.max(slow, 1.2); }
       // piers, jetties and moored launches
       for (const o of this.obstacles) {
         if (Math.abs(o.s - s) > 40) continue;
@@ -847,8 +914,8 @@ export class Game {
     R.groundCD = Math.max(0, R.groundCD - dt);
     const circles = p.circles();
     // banks and pontoons
-    const hitWall = (sgn, rel, pontoon) => {
-      const impact = Math.max(0, sgn * Math.sin(rel) * p.v + Math.abs(p.side) * 0.5);
+    const hitWall = (sgn, rel, pontoon, impactIn) => {
+      const impact = impactIn ?? Math.max(0, sgn * Math.sin(rel) * p.v + Math.abs(p.side) * 0.5);
       if (impact > 1.6 && R.bankCD <= 0) {
         R.bankCD = 2;
         R.hull -= impact * 2.2;
@@ -863,22 +930,23 @@ export class Game {
     };
     const v3 = this.tmpV || (this.tmpV = new THREE.Vector3());
     for (const c of circles) {
-      // pontoons: test in the ghat's own (rotated) space, where the outer edge is a straight line
+      // beside a pontoon the bank behind it is out of reach: only the pontoon itself counts there
       let atPontoon = 0;
       for (const gh of this.ghats) {
-        const side = gh.side;
         v3.set(c.x, 0, c.z);
         gh.g.worldToLocal(v3);
-        if (Math.abs(v3.z) > gh.len / 2 + c.r) continue;
-        atPontoon = side;
-        const ox = gh.g.userData.outerX;
-        const pen = side > 0 ? v3.x + c.r - ox : ox - (v3.x - c.r);
-        if (pen > 0) {
-          const th = -gh.g.rotation.y;
-          p.x -= side * pen * Math.cos(th);
-          p.s += side * pen * Math.sin(th);
-          hitWall(side, p.heading - th, true);
-        }
+        if (Math.abs(v3.z) <= gh.len / 2 + c.r) atPontoon = gh.side;
+      }
+      // pontoons are solid boxes: her side, her bow or her stern can touch the face or either end
+      const ph = pontoonPush(this.ghats, c.x, c.z, c.r);
+      if (ph) {
+        p.x += ph.nx * ph.pen;
+        p.s -= ph.nz * ph.pen;
+        // speed into the pontoon (sliding along its face is only a scrape)
+        const impact = Math.max(0, -(p.fwdX * ph.nx + p.fwdZ * ph.nz) * p.v) + Math.abs(p.side) * 0.5;
+        // which way she is knocked: the push in her own starboard direction
+        const st = ph.nx * Math.cos(p.heading) + ph.nz * Math.sin(p.heading);
+        hitWall(-Math.sign(st) || 1, 0, true, impact);
       }
       // banks
       const s = -c.z;
@@ -1275,7 +1343,7 @@ export class Game {
     wx.smog = this.leg.smog ? clamp(1 - p.s / this.leg.smog, 0, 1) : 0;
     wx.mist = clamp((nPrev - 0.35) / 0.4, 0, 1) * (0.55 + 0.45 * clamp(p.s / river.L, 0, 1)) * (1 - st);
     wx.flash = R.flash;
-    this.sky.update(mins, new THREE.Vector3(p.x, 0, -p.s), cam.position, this.water);
+    this.sky.update(mins % 1440, new THREE.Vector3(p.x, 0, -p.s), cam.position, this.water);
     // the squall blows from the north-west
     this.rain.update(dt, clamp((st - 0.25) / 0.6, 0, 1), cam.position, (R.windX || 0) * 0.5, (R.windZ || 0) * 0.5, nPrev);
     const n = this.sky.night;
@@ -1286,6 +1354,7 @@ export class Game {
       this.lm.setNight(n);
       this.fromGhat.userData.setNight(n);
       this.toGhat.userData.setNight(n);
+      for (const x of this.stopGhats) x.g.userData.setNight(n);
     }
     const u = this.water.userData.uniforms;
     u.uTime.value += dt;
@@ -1293,10 +1362,15 @@ export class Game {
     u.uWave.value = 0.3 + w * 0.9;
     const k = clamp(p.s / river.L, 0, 1);
     // the Buriganga is dark and grey-green; the Meghna is wide and silty brown (each leg can set its own)
+    // a long voyage lists a colour at each point along it (water.at), changing river by river
     const wc = this.leg.water || { deep: ['#2a302a', '#4d4535'], shallow: ['#46503f', '#7d6f52'] };
+    const wat = wc.at || [0, 1];
+    let wi = 0;
+    while (wi < wat.length - 2 && k > wat[wi + 1]) wi++;
+    const wk = clamp((k - wat[wi]) / (wat[wi + 1] - wat[wi] || 1), 0, 1);
     const wcol = this.tmpC1 || (this.tmpC1 = new THREE.Color());
-    u.uDeep.value.set(wc.deep[0]).lerp(wcol.set(wc.deep[1]), k);
-    u.uShallow.value.set(wc.shallow[0]).lerp(wcol.set(wc.shallow[1]), k);
+    u.uDeep.value.set(wc.deep[wi]).lerp(wcol.set(wc.deep[wi + 1]), wk);
+    u.uShallow.value.set(wc.shallow[wi]).lerp(wcol.set(wc.shallow[wi + 1]), wk);
     this.water.position.set(Math.round(cam.position.x / 20) * 20, 0, Math.round(cam.position.z / 20) * 20);
     this.wake.update(dt, 1 - n * 0.6);
     this.smoke.update(dt, (R.windX || 0) * 0.5, (R.windZ || 0) * 0.5, n);
@@ -1336,6 +1410,11 @@ export class Game {
     const far = p.s > 1300;
     for (const m of this.moored) m.visible = !far;
     this.fromGhat.visible = p.s < 1800;
+    for (const st of this.mooredStops) {
+      const near = Math.abs(p.s - st.s) < 2600;
+      st.g.visible = near;
+      for (const m of st.list) m.visible = near;
+    }
   }
 
   resize() {
