@@ -99,19 +99,69 @@ export const LAUNCHES = [
     len: 58, beam: 10.5, decks: 3, capacity: 650,
     speed: 0.96, turn: 1.12, stab: 0.9,
     hull: '#faf8f2', band: '#d9c2c2', boot: '#7c1c2a', bottom: '#191919', stripe: '#9c1f3a', stripe2: '#2a62b8', roof: '#9c1f3a', funnel: '#2a62b8'
-  }
+  },
+
+  // ---- more of the real fleet, so every berth at a ghat holds a different launch ----
+  // Names from the published Sadarghat timetables. Sister ships (Surovi-7 and -8, the Parabats) share
+  // their company's colours, as the real ones do, but differ in size, decks and trim.
+  // Sizes and colours are first guesses: send photos and they can be matched exactly.
+  // Dhaka to Barisal
+  L('sundarban10', 'SUNDARBAN-10', 'সুন্দরবন-১০', [92, 15, 4, 1300], { hull: '#ffffff', boot: '#8a1c1c', bottom: '#1b1b1b', stripe: '#0a7b3e', stripe2: '#f2b705', roof: '#f2b705', funnel: '#0a7b3e' }),
+  L('sundarban7', 'SUNDARBAN-7', 'সুন্দরবন-৭', [74, 13, 3, 900], { hull: '#fbfbf8', band: '#c9dccf', boot: '#8a1c1c', bottom: '#1b1b1b', stripe: '#0a7b3e', stripe2: '#e86f1c', roof: '#0a7b3e', funnel: '#e86f1c' }),
+  L('sundarban8', 'SUNDARBAN-8', 'সুন্দরবন-৮', [78, 13.5, 4, 1000], { hull: '#ffffff', boot: '#7a1818', bottom: '#1b1b1b', stripe: '#0a7b3e', stripe2: '#2a62b8', roof: '#2a62b8', funnel: '#0a7b3e' }),
+  L('surovi7', 'SUROVI-7', 'সুরভী-৭', [80, 14, 4, 1050], { hull: '#fdfdfb', band: '#f1c9cf', boot: '#9b1b30', bottom: '#1a1a1a', stripe: '#c2185b', stripe2: '#1d4f9c', roof: '#c2185b', funnel: '#1d4f9c' }),
+  L('surovi8', 'SUROVI-8', 'সুরভী-৮', [84, 14, 4, 1150], { hull: '#fdfdfb', lower: '#d9dde2', boot: '#9b1b30', bottom: '#1a1a1a', stripe: '#1d4f9c', stripe2: '#c2185b', roof: '#1d4f9c', funnel: '#c2185b' }),
+  L('manami', 'MANAMI', 'মানামী', [86, 14.5, 4, 1200], { hull: '#f7f5ef', boot: '#3b2a5c', bottom: '#151515', stripe: '#5b3c9e', stripe2: '#e2b400', roof: '#e9e5dc', funnel: '#5b3c9e' }),
+  L('kamal1', 'KAMAL-1', 'কামাল-১', [72, 12.5, 3, 850], { hull: '#f4f4ee', band: '#e7d4a6', boot: '#6b3a12', bottom: '#181818', stripe: '#b8641a', stripe2: '#1b6f52', roof: '#b8641a', funnel: '#1b6f52' }),
+  L('parabat2', 'PARABAT-2', 'পারাবত-২', [68, 12, 3, 800], { hull: '#f6f3ec', boot: '#6a2a1c', bottom: '#1a1a1a', stripe: '#7a1f5c', stripe2: '#3aa0d8', roof: '#7a1f5c', funnel: '#3aa0d8' }),
+  L('parabat7', 'PARABAT-7', 'পারাবত-৭', [74, 12.5, 3, 900], { hull: '#f6f3ec', band: '#cfc0d0', boot: '#6a2a1c', bottom: '#1a1a1a', stripe: '#7a1f5c', stripe2: '#f2b705', roof: '#3aa0d8', funnel: '#7a1f5c' }),
+  L('parabat9', 'PARABAT-9', 'পারাবত-৯', [78, 13, 4, 1000], { hull: '#f6f3ec', lower: '#d7dad6', boot: '#6a2a1c', bottom: '#1a1a1a', stripe: '#3aa0d8', stripe2: '#7a1f5c', roof: '#3aa0d8', funnel: '#7a1f5c' }),
+  L('parabat11', 'PARABAT-11', 'পারাবত-১১', [82, 13.5, 4, 1100], { hull: '#f6f3ec', band: '#a8bdb0', boot: '#5a2018', bottom: '#1a1a1a', stripe: '#7a1f5c', stripe2: '#3aa0d8', roof: '#e8e4dc', funnel: '#7a1f5c' }),
+  L('adventure1', 'ADVENTURE-1', 'এ্যাডভেঞ্চার-১', [78, 13, 3, 950], { hull: '#f6f7f5', lower: '#7c8783', boot: '#74291f', bottom: '#3b2723', stripe: '#56b6dc', stripe2: '#d8232a', roof: '#eceeed', funnel: '#56b6dc' }),
+  // Dhaka to Chandpur
+  L('sonartori2', 'SONAR TORI-2', 'সোনার তরী-২', [60, 10.5, 3, 700], { hull: '#fbfaf4', boot: '#7a2418', bottom: '#181818', stripe: '#c8102e', stripe2: '#c98a12', roof: '#c8102e', funnel: '#c98a12' }),
+  L('bogdadia7', 'BOGDADIA-7', 'বোগদাদিয়া-৭', [62, 11, 3, 750], { hull: '#f5f7f2', band: '#cfe0c4', boot: '#2d5e1e', bottom: '#151515', stripe: '#3f8f2a', stripe2: '#e86f1c', roof: '#3f8f2a', funnel: '#e86f1c' }),
+  L('zamzam1', 'AB-E-ZAMZAM-1', 'আব-এ-জমজম-১', [58, 10.5, 3, 650], { hull: '#f9f9f6', boot: '#164a5e', bottom: '#141414', stripe: '#0e6e8c', stripe2: '#0a7b3e', roof: '#e8ece9', funnel: '#0e6e8c' }),
+  L('takwa', 'TAKWA', 'তাকওয়া', [54, 10, 2, 550], { hull: '#f7f6f0', band: '#d8e6d8', boot: '#1f4a2a', bottom: '#151515', stripe: '#1f7a3a', stripe2: '#ffffff', roof: '#1f7a3a', funnel: '#1f7a3a' }),
+  L('mitali4', 'MITALI-4', 'মিতালী-৪', [60, 10.5, 3, 700], { hull: '#fbf8f0', boot: '#7a1f1f', bottom: '#181818', stripe: '#d2232a', stripe2: '#f2b705', roof: '#d2232a', funnel: '#f2b705' }),
+  L('swarnadwip8', 'SWARNADWIP-8', 'স্বর্ণদ্বীপ-৮', [56, 10, 2, 600], { hull: '#fffdf5', band: '#f0dfa0', boot: '#6b4a10', bottom: '#181818', stripe: '#d4a017', stripe2: '#1d4f9c', roof: '#d4a017', funnel: '#1d4f9c' }),
+  L('imamhasan2', 'IMAM HASAN-2', 'ইমাম হাসান-২', [58, 10.5, 3, 650], { hull: '#f8f6ef', boot: '#0f5a3c', bottom: '#141414', stripe: '#f2b705', stripe2: '#0f6b47', roof: '#0f6b47', funnel: '#f2b705' }),
+  L('moyur2', 'MOYUR-2', 'ময়ূর-২', [62, 11, 3, 750], { hull: '#f4f6f6', band: '#c3d9de', boot: '#1d5f73', bottom: '#151515', stripe: '#6b2c91', stripe2: '#1b8fa3', roof: '#6b2c91', funnel: '#1b8fa3' }),
+  L('eagle3', 'EAGLE-3', 'ঈগল-৩', [58, 10.5, 3, 650], { hull: '#f7f8f6', lower: '#d3d8de', boot: '#1f3f78', bottom: '#151515', stripe: '#e2b400', stripe2: '#1f4fa8', roof: '#e2b400', funnel: '#1f4fa8' }),
+  L('newalborak', 'NEW AL-BORAK', 'নিউ আল-বোরাক', [64, 11, 3, 800], { hull: '#fafaf7', boot: '#4a1a1a', bottom: '#141414', stripe: '#8b1a1a', stripe2: '#0a7b3e', roof: '#e6e3da', funnel: '#8b1a1a' }),
+  L('russell3', 'PRINCE OF RUSSELL-3', 'প্রিন্স অব রাসেল-৩', [60, 10.5, 3, 700], { hull: '#f6f7f9', band: '#c8cfe6', boot: '#2a2f6b', bottom: '#151515', stripe: '#2a3a9e', stripe2: '#d93a3a', roof: '#2a3a9e', funnel: '#d93a3a' }),
+  L('tutul', 'TUTUL', 'তুতুল', [52, 9.5, 2, 500], { hull: '#fbfaf6', boot: '#6b1f4a', bottom: '#151515', stripe: '#c2185b', stripe2: '#3aa0d8', roof: '#c2185b', funnel: '#3aa0d8' })
 ];
+
+// a launch from its size: [length, beam, decks, licensed passengers] and colours. Speed, turning and
+// stability follow from the size: a long, wide launch is steadier and a little slower; a short one turns better.
+function L(id, name, bn, [len, beam, decks, capacity], colours) {
+  const r2 = (v) => Math.round(v * 100) / 100;
+  return {
+    id, name, bn, len, beam, decks, capacity,
+    speed: r2(1.0 + (75 - len) * 0.003 + (id.length % 3) * 0.02),
+    turn: r2(Math.min(1.2, Math.max(0.8, 1.0 + (72 - len) * 0.012))),
+    stab: r2(Math.min(1.18, Math.max(0.84, 0.9 + (beam - 11) * 0.06))),
+    ...colours
+  };
+}
 
 // Which launches run which route. A launch only appears on its own route: as the player's choice,
 // as the rival, and moored at the ghats.
 //   barisal    Sadarghat to Barisal overnight, calling at Chandpur on the way (on the Barisal timetable)
 //   chandpur   Sadarghat to Chandpur, the day launches that end at Chandpur and lie at its ghat
+// To add a route's launches (Dhaka to Bhola, say): add the launches to LAUNCHES, list their ids here
+// under a new key, give the route's legs that key as `fleet`, and add its board below.
+// Every berth at a ghat gets a different launch from these lists (see mooredPicker), so a ghat with
+// n berths wants at least n + 2 launches between its own fleet and the others.
 export const FLEETS = {
-  barisal: ['mkhan7', 'sundarban16', 'adventure9', 'parabat12', 'kirtonkhola10', 'sundarban11'],
-  chandpur: ['sonartori1', 'eagle7', 'rafrafa2', 'imamhasan5', 'moyur7', 'meghnarani']
+  barisal: ['mkhan7', 'sundarban16', 'adventure9', 'parabat12', 'kirtonkhola10', 'sundarban11',
+    'sundarban10', 'sundarban7', 'sundarban8', 'surovi7', 'surovi8', 'manami', 'kamal1', 'parabat2', 'parabat7', 'parabat9', 'parabat11', 'adventure1'],
+  chandpur: ['sonartori1', 'eagle7', 'rafrafa2', 'imamhasan5', 'moyur7', 'meghnarani',
+    'sonartori2', 'bogdadia7', 'zamzam1', 'takwa', 'mitali4', 'swarnadwip8', 'imamhasan2', 'moyur2', 'eagle3', 'newalborak', 'russell3', 'tutul']
 };
 // the board on the front of the lowest deck says the launch's own route
-const BOARDS = { barisal: 'ঢাকা - বরিশাল - ঢাকা', chandpur: 'ঢাকা - চাঁদপুর - ঢাকা' };
+const BOARDS = { barisal: 'ঢাকা - বরিশাল - ঢাকা', chandpur: 'ঢাকা - চাঁদপুর - ঢাকা', bhola: 'ঢাকা - ভোলা - ঢাকা' };
 for (const [f, ids] of Object.entries(FLEETS)) for (const id of ids) {
   const l = LAUNCHES.find((x) => x.id === id);
   if (l) { l.fleet = f; l.routeBoard = BOARDS[f]; }
@@ -120,3 +170,22 @@ for (const [f, ids] of Object.entries(FLEETS)) for (const id of ids) {
 export const fleetOf = (f) => (FLEETS[f] || LAUNCHES.map((l) => l.id)).map((id) => LAUNCHES.find((l) => l.id === id)).filter(Boolean);
 
 export const launchById = (id) => LAUNCHES.find((l) => l.id === id) || LAUNCHES[0];
+
+// Hands out launches for the berths at the ghats, never the same one twice in a voyage (and never the
+// player's or the rival's). It takes the ghat's own fleet first, in a new random order each time, then
+// the other routes' launches (Sadarghat serves every route). Only when every launch is in use does it repeat.
+export function mooredPicker(rand = Math.random) {
+  const used = new Set();
+  const shuffle = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  return {
+    used,
+    take(fleet, { own = false } = {}) {
+      const mine = shuffle(fleetOf(fleet));
+      const rest = own ? [] : shuffle(LAUNCHES.filter((l) => !mine.includes(l)));
+      const pick = [...mine, ...rest].find((l) => !used.has(l.id)) || mine[0];
+      used.add(pick.id);
+      return pick;
+    },
+    free(id) { used.delete(id); }
+  };
+}
