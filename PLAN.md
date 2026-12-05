@@ -325,9 +325,29 @@ The game is built end to end. This pass goes over everything for realism, in thi
   - Speed:
     - Far trees switch to simple shapes, and small far things (cows, posts, water tanks) are not drawn. Mid-river went from 1.27 M to about 0.6–0.75 M triangles a frame.
     - Trees cast shadows only on High; Medium uses a smaller shadow map and lighter anti-aliasing.
-    - Automatic resolution scaling down to 55%, then no shadows, then no glow.
+    - Automatic quality steps: no shadows, then resolution down to 85%, then no glow, then 70%.
     - An FPS counter in Settings.
-- **Next:** the user's phone test (FPS readings at Sadarghat, mid-river, in the storm, and at night), then tune.
+- **Speed pass 2 (5 Dec 2026): measured, then tuned the automatic quality.**
+  - New bench `tools/fpsbench.mjs` (`npm run build`, `npx vite preview --port 5173`, then `node tools/fpsbench.mjs low,medium,high 4`). It puts the launch at the four test spots (Sadarghat, mid-river, the storm at its height, full night) on a 720×1600 phone screen, with the CPU slowed 4× to stand in for an old phone. The GPU is software, so its fps are not phone fps; what carries over is draw calls, triangles and the game's own main-thread time per frame.
+  - Main-thread ms per frame, CPU slowed 4× (under 33 ms is needed for 30 fps):
+
+    | Quality | Sadarghat | Mid-river | Storm | Night | Draw calls |
+    |---|---|---|---|---|---|
+    | Low | 22 | 17 | 21 | 23 | 276–540 |
+    | Medium | 45 | 39 | 39 | 43 | 512–1105 |
+    | Medium, no shadows | 36 | 28 | 28 | 29 | 348–561 |
+    | High | 95 | 77 | 68 | 75 | 947–1640 |
+    | High, no reflection | 51 | 35 | 35 | 40 | 570–1112 |
+    | High, no reflection or shadows | 30 | 27 | 31 | 32 | 408–562 |
+
+  - What it shows: draw calls are the cost, not the game logic (3 to 5 ms) and not view distance (cutting it barely changes the calls). Sadarghat is the worst spot (15 moored launches at about 45 calls each). The shadow pass doubles the calls on Medium, and on High the water reflection draws the whole scene a second time. The old auto steps never switched the reflection off, so a slow tablet on High could never get below about 70 ms.
+  - Tuning:
+    - Auto steps now depend on the quality. High: reflection off first, then shadows, 85%, no glow, 70%. Medium: shadows, 85%, no glow, 70%. Low: 85%, 70% (it used to spend 6 s on steps that did nothing on Low).
+    - Steps down under 28 fps (was 30), so phones locked to 30 fps in battery saver do not step down on every dip. Under 18 fps it skips a step.
+    - The level a phone settles on is saved per quality, and the next trip starts there instead of stuttering while it finds it again. It still steps back up when frames are fast.
+    - First guess: phones with 4 cores or fewer, or 3 GB of memory or less (Chrome reports it), start on Low. Tablets and laptops that weak start on Medium instead of High.
+    - The FPS counter shows "no reflections" when that step is active.
+- **Next:** the user's phone test (turn on Show FPS in Settings and read it at Sadarghat, mid-river, in the storm and at night), to check these numbers on real hardware. If Low is still slow at Sadarghat, the next lever is fewer draw calls there: merge the moored launches further or show fewer of them on Low.
 
 | # | Milestone | What you get |
 |---|---|---|
