@@ -3,6 +3,7 @@ import { mergeStatic, fixNormals } from '../world/merge.js';
 import { mat } from '../world/mats.js';
 import { buildCrowd } from '../world/people.js';
 import { buildOpenDeck } from './openDeck.js';
+import { DeckLife } from '../world/life.js';
 import { addStern, addLifeRafts, addWaterTanks, flagMaterial } from './launchFittings.js';
 import { ledMaterial, navLights, searchBeam, lamp } from './nightLights.js';
 
@@ -900,6 +901,7 @@ function buildDecks3D(spec, body, ctx) {
   for (let z = hl - 10; z > -hl * 0.55; z -= 13.5) spec._stripeZ.push(z);
   const spots = [];      // where passengers stand: at the rails and on the balconies
   let hall = [];         // where deck passengers sit on the main deck
+  const walks = [];      // walkways along the cabins
   const fronts = [];
   let top = null;
   for (let i = 0; i < n; i++) {
@@ -982,6 +984,8 @@ function buildDecks3D(spec, body, ctx) {
       // they stop short of the stern, leaving an open gallery across the after end of every deck
       const wi = w - 2 * REC, foreI = fore + REC + 1.8;
       const lenI = aft - GALLERY - foreI;
+      // the walkway along the cabins on the first cabin deck, for the hawker who works it (deckLife.js)
+      if (i === 1) walks.push({ x: r - REC + 0.4, y, z0: foreI + 0.5, z1: aft - 1.0 });
       const inner = roundedBlock(wi, Hf, lenI, y, foreI, [cabM, cabM, underM, floorM]);
       scaleU(inner.children[0].geometry, Math.max(0.1, lenI - wi / 2) / CAB_TILE);
       scaleU(inner.children[1].geometry, Math.PI * wi / 2 / CAB_TILE);
@@ -1083,7 +1087,7 @@ function buildDecks3D(spec, body, ctx) {
       }
     }
   }
-  return { ...top, fronts, spots, hall, scroll };
+  return { ...top, fronts, spots, hall, scroll, walks };
 }
 
 export function buildLaunch(spec, opts = {}) {
@@ -1390,6 +1394,8 @@ export function buildLaunch(spec, opts = {}) {
   mergeStatic(body);
   // the LED strips stay separate (not merged), so they can be switched on and off as one
   for (const l of leds) body.add(l);
+  // hawkers and passengers walking about the decks (only your own launch: the one the camera is on)
+  const life = opts.life && d3 ? new DeckLife(body, { aisle: d3.hall.aisle, walks: d3.walks }, { low: opts.low }) : null;
 
   let lastCrowd = -1, sweepT = (seed & 255) / 10;
   group.userData = {
@@ -1406,8 +1412,10 @@ export function buildLaunch(spec, opts = {}) {
       cols: [new THREE.Color(ledPal[0]), new THREE.Color(ledPal[1 % ledPal.length]), new THREE.Color(spec.glow || '#ffd890')] },
     night: 0,
     // chase the LED colours along the strips
+    life,
     tick(dt) {
       ledM.uniforms.uTime.value += dt;
+      life?.update(dt);
       // the captain sweeps the searchlight slowly from side to side, looking for the channel markers
       if (beam) {
         sweepT += dt;

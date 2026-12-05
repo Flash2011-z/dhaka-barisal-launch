@@ -65,7 +65,9 @@ export function buildGhat(opts) {
   // gangways from the pontoon to the bank
   const gw = new THREE.MeshStandardMaterial({ color: '#4a4f52', roughness: 0.8 });
   const blue = new THREE.MeshStandardMaterial({ color: '#2f6fb8', roughness: 0.6, metalness: 0.2 });
+  const gangZ = [];
   for (let z = -len / 2 + 20; z < len / 2 - 10; z += 55) {
+    gangZ.push(z);
     const b = new THREE.Mesh(new THREE.BoxGeometry(gap + 2, 0.3, 3.2), gw);
     b.position.set(-side * (gap / 2), 1.6, z);
     g.add(b);
@@ -209,6 +211,7 @@ export function buildGhat(opts) {
   g.userData.pontoonX = -px;    // local x of the pontoon centre
   g.userData.outerX = -px - side * (W / 2);  // local x of the outer (water) edge
   g.userData.W = W;
+  g.userData.len = len; g.userData.gap = gap; g.userData.gangZ = gangZ;   // for the people walking about (life.js)
   g.userData.setNight = (n) => {
     win.emissiveIntensity = n * 1.5;
     faceM.emissiveIntensity = n * 1.2;

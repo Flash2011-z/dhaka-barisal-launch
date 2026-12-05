@@ -181,11 +181,17 @@ export function buildOpenDeck(body, o) {
     for (let x = -hw + 0.7; x < hw - 0.6; x += 1.15) {
       const zz = z + (rand() - 0.5) * 0.7, xx = x + (rand() - 0.5) * 0.6;
       if (Math.abs(xx) < 1.0 && zz < zc + 5.2) continue;                  // the stair
+      if (Math.abs(xx) < 0.6) continue;                                     // the gangway down the middle, where the hawkers walk
       if (Math.abs(Math.abs(xx) - px) < 0.35) continue;                     // a pillar row
       if (zz < zc && Math.hypot(xx, zz - zc) > r - 1.0) continue;          // the round front
-      spots.push({ x: xx, y: floorY(zz) - 0.03, z: zz, rot: rand() * 6.28, sy: 0.6 });
+      // about a third are lying down asleep on their mats, the rest sit
+      const lie = rand() < 0.32;
+      spots.push({ x: xx, y: floorY(zz) - 0.03, z: zz, rot: lie ? (rand() < 0.5 ? 0 : Math.PI) + (rand() - 0.5) * 0.3 : rand() * 6.28, sy: 0.6, lie });
     }
   }
   for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
-  return spots.slice(0, 110);
+  const out = spots.slice(0, 110);
+  // the middle gangway, for the people who walk about the hall (deckLife.js)
+  out.aisle = { z0: zc + 5.6, z1: roomZ0 - 0.8, y: floorY, side: px + 0.55 };
+  return out;
 }

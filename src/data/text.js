@@ -154,6 +154,13 @@ export const TEXT = {
     kmh: 'km/h', fpsSet: 'Show FPS', autoQ: 'Auto-adjust', fpsAuto: 'auto:', fpsFixed: 'fixed', fpsFull: 'full', fpsNoSh: 'no shadows', fpsNoRefl: 'no reflections',
     w_current: 'The Meghna current is strong here and carries you downstream, so she needs more room to stop. Slow down early; the water is calmer in the shelter of the ghat.',
     w_ropes: 'Ropes ashore! The crew are making her fast.',
+    // the launch's loudspeaker (the supervisor's announcements)
+    pa_depart: '📢 "This launch is going to {to}. Keep your bags with you, and keep children away from the railing."',
+    pa_night: '📢 "Passengers, keep an eye on your bags tonight. Life jackets are under the seats and on the roof."',
+    pa_pass: '📢 "We are passing {name} ghat. This launch does not stop at {name}."',
+    pa_arrive: '📢 "We are coming in to {to}! Gather your things. Please don\'t crowd the front until she is tied up."',
+    pa_roll: '📢 "Sit down, everyone! Don\'t all go to one side!"',
+    pa_tea: '🫖 "Cha! Garam cha!" The tea seller is working the deck.',
     wx: 'Weather', wx_auto: 'Real seasons', wx_clear: 'Clear', wx_rain: 'Monsoon rain', wx_storm: 'Kalbaishakhi', wx_fog: 'Winter fog',
 
     res_title: 'Arrived at Chandpur',
@@ -334,6 +341,12 @@ export const TEXT = {
     kmh: 'কিমি/ঘ', fpsSet: 'FPS দেখাও', autoQ: 'স্বয়ংক্রিয় মান', fpsAuto: 'অটো:', fpsFixed: 'স্থির', fpsFull: 'পূর্ণ', fpsNoSh: 'ছায়া নেই', fpsNoRefl: 'প্রতিফলন নেই',
     w_current: 'মেঘনার স্রোত এখানে জোরালো, লঞ্চকে ভাটির দিকে টানে, থামতে বেশি জায়গা লাগে। আগেভাগে গতি কমান; ঘাটের আড়ালে পানি শান্ত।',
     w_ropes: 'রশি ছোড়া হয়েছে! নাবিকেরা লঞ্চ বাঁধছে।',
+    pa_depart: '📢 "এই লঞ্চ {to} যাবে। যাত্রীরা নিজের মালপত্র নিজের কাছে রাখুন, বাচ্চাদের রেলিং থেকে দূরে রাখুন।"',
+    pa_night: '📢 "যাত্রী ভাইবোনেরা, রাতে নিজের ব্যাগের দিকে খেয়াল রাখুন। লাইফ জ্যাকেট সিটের নিচে আর ছাদে আছে।"',
+    pa_pass: '📢 "আমরা {name} ঘাট পার হচ্ছি। এই লঞ্চ {name} থামবে না।"',
+    pa_arrive: '📢 "আমরা {to} ঘাটে পৌঁছাচ্ছি! মালপত্র গুছিয়ে নিন। লঞ্চ বাঁধা না হওয়া পর্যন্ত সামনে ভিড় করবেন না।"',
+    pa_roll: '📢 "সবাই বসে পড়ুন! এক পাশে যাবেন না!"',
+    pa_tea: '🫖 "চা! গরম চা!" চা-ওয়ালা ডেকে ঘুরছে।',
     wx: 'আবহাওয়া', wx_auto: 'আসল ঋতু', wx_clear: 'পরিষ্কার', wx_rain: 'বর্ষার বৃষ্টি', wx_storm: 'কালবৈশাখী', wx_fog: 'শীতের কুয়াশা',
 
     res_title: 'চাঁদপুরে পৌঁছেছেন',
