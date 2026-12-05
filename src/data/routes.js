@@ -23,10 +23,11 @@ export const LEGS = {
     fareMin: 150, fareMax: 350,
     crowd: 1900,              // passengers who turn up before the scheduled departure
     lateCrowd: 22,            // passengers per game minute after it
-    rival: 'adventure9',
+    fleet: 'chandpur',        // the launches that run this route (data/launches.js FLEETS): yours, the rival and the moored ones
+    rival: 'rafrafa2',        // a real Dhaka to Chandpur launch (the afternoon sailings are around 15:00 to 16:30)
     // the ghats at each end. side: the bank (defaults to pierSide). slots: where the other launches lie nose-in at the start.
     origin: { en: 'SADARGHAT', bn: 'সদরঘাট', len: 420, big: true, crowd: 520, seed: 3, slots: [7, -10, -27, -44, -61, -78, -95, -112, 75, 92, 109, 186, 203] },
-    dest: { en: 'CHANDPUR', bn: 'চাঁদপুর', len: 260, big: false, crowd: 280, seed: 8 },
+    dest: { en: 'CHANDPUR', bn: 'চাঁদপুর', len: 260, big: false, crowd: 280, seed: 8, moored: 'chandpur' },   // moored: the launches lying at the ghat
     km: 67,                   // the real trip along the mapped launch route (OpenStreetMap), for the distance shown on screen
     smog: 1700,               // metres of Dhaka smog from the start
     // words that belong to this leg (keys in text.js)
@@ -122,8 +123,10 @@ export const LEGS = {
     fareMin: 170, fareMax: 400,
     crowd: 1300,              // fewer people board in the middle of the night
     lateCrowd: 12,
+    fleet: 'barisal',         // the Dhaka to Barisal launches, calling at Chandpur
     rival: 'adventure9',
-    origin: { en: 'CHANDPUR', bn: 'চাঁদপুর', len: 320, big: false, crowd: 220, seed: 8, slots: [-10, -27, -44, -61, -78, -95, 75, 92, 109], side: -1 },
+    // the launches lying at Chandpur are the Chandpur launches (their trip ends here); the Barisal ones only call
+    origin: { en: 'CHANDPUR', bn: 'চাঁদপুর', len: 320, big: false, crowd: 220, seed: 8, slots: [-10, -27, -44, -61, -78, -95, 75, 92, 109], side: -1, moored: 'chandpur' },
     dest: { en: 'BARISAL', bn: 'বরিশাল', len: 320, big: true, crowd: 360, seed: 11, side: 1 },   // Barisal river port: the right bank of the Kirtankhola
     km: 91,                   // along the mapped launch route; Sadarghat to Barisal is 158 km in all
     board: 'ঢাকা - বরিশাল - ঢাকা',   // the route board on the front of the launches
@@ -268,6 +271,8 @@ LEGS.sad_bar = joinLegs('sad_bar', ['sad_cha', 'cha_bar'], {
   fareMin: 280, fareMax: 650,
   crowd: 2300,
   lateCrowd: 20,
+  fleet: 'barisal',         // only the Barisal launches: the Chandpur ones lie at Chandpur as you pass
+  rival: 'adventure9',
   board: 'ঢাকা - বরিশাল - ঢাকা',
   night: true,
   azanAt: (24 + 4.9) * 60,  // the Fajr azan, the next morning

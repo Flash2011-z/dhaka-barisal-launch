@@ -3,7 +3,7 @@ import { save, persist } from '../core/save.js';
 import { t, setLang, getLang, launchName } from '../core/i18n.js';
 import { Sound } from '../core/audio.js';
 import { Input } from '../core/input.js';
-import { LAUNCHES, launchById } from '../data/launches.js';
+import { LAUNCHES, launchById, fleetOf } from '../data/launches.js';
 import { ROUTES, LEGS, RIVER_MIN_PER_SEC, GHAT_MIN_PER_SEC } from '../data/routes.js';
 import { River } from '../world/river.js';
 import { buildWater, Wake, WaterMirror, launchLights } from '../world/water.js';
@@ -83,7 +83,11 @@ export class Game {
     this.camYaw = 0; this.camPitch = 0; this.camZoom = 0;
     this.input.onThrottle = (d) => this.throttle(d);
     this.input.onHorn = () => this.horn();
-    this.launchIdx = Math.max(0, LAUNCHES.findIndex((l) => l.id === save.launch));
+    // only the launches that really run this route can be picked (data/launches.js FLEETS); each route
+    // remembers its own choice
+    this.fleet = fleetOf(this.leg.fleet);
+    const want = (save.launchBy || {})[this.leg.fleet] || save.launch;
+    this.launchIdx = LAUNCHES.indexOf(this.fleet.find((l) => l.id === want) || this.fleet[0]);
     this.state = 'menu';
     this.paused = false;
     this.meshCache = {};
@@ -190,7 +194,8 @@ export class Game {
     // and two at the far bank. A few models are built and the rest are copies, which cost little memory.
     this.moored = [];
     this.mooredSrc = [];
-    const extras = LAUNCHES.slice().reverse();
+    // (the launches of the route, or the ones that lie at this ghat: Chandpur launches at Chandpur)
+    const extras = fleetOf(A.moored || leg.fleet).slice().reverse();
     const slots = A.slots;
     slots.forEach((s, i) => {
       const spec = extras[i % extras.length];
@@ -206,12 +211,12 @@ export class Game {
       const h = side > 0 ? Math.PI / 2 : -Math.PI / 2;
       m.position.set(edge.x - side * (spec.len / 2 + 0.6), 0, -edge.s);
       m.rotation.y = -h;
-      m.userData.length = spec.len; m.userData.beam = spec.beam;
+      m.userData.length = spec.len; m.userData.beam = spec.beam; m.userData.specId = spec.id;
       scene.add(m);
       this.moored.push(m);
     });
     for (let i = 0; i < 2; i++) {
-      const spec = LAUNCHES[(i + 2) % LAUNCHES.length];
+      const spec = extras[(i + 2) % extras.length];
       const m = buildLaunch(spec, { load: 0.2 });
       const s = -120 + i * 190;
       m.position.set(river.edge(s, -side) + side * (spec.beam / 2 + 10), 0, -s);
@@ -222,12 +227,24 @@ export class Game {
       this.mooredSrc.push(m);
     }
     // launches lying nose-in at the ghats on the way
+    // (the ones whose trip ends there: at Chandpur, the Chandpur launches)
+    const built = new Map(this.mooredSrc.map((m) => [m.userData.specId, m]));
     this.mooredStops = this.stopGhats.map((st) => {
       const list = [];
+      const fleet = fleetOf(st.def.moored || st.next?.origin?.moored || leg.fleet);
       st.slots.forEach((s, i) => {
-        const src = this.mooredSrc[(i + 3) % this.mooredSrc.length], ud = src.userData;
-        src.userData = {}; const m = src.clone(); src.userData = ud;
-        const len = ud.length || 70, beam = ud.beam || 12;
+        const spec = fleet[(i + 3) % fleet.length];
+        let src = built.get(spec.id);
+        if (!src) {
+          src = buildLaunch(spec, { load: 0.3 + (i % 3) * 0.2, shadows: this.high });
+          src.userData.specId = spec.id; src.userData.length = spec.len; src.userData.beam = spec.beam;
+          built.set(spec.id, src);
+          this.mooredSrc.push(src);   // its lights switch on at night like the others
+        }
+        let m;
+        if (!src.parent) m = src;    // the first one at this ghat is the model itself
+        else { const ud = src.userData; src.userData = {}; m = src.clone(); src.userData = ud; m.userData.lightSrc = src; }
+        const len = spec.len, beam = spec.beam;
         const edge = this.ghatPoint(st.g, st.s, st.s + s, 0);
         m.position.set(edge.x - st.side * (len / 2 + 0.6), 0, -edge.s);
         m.rotation.y = -(st.side > 0 ? Math.PI / 2 : -Math.PI / 2) - river.dir(st.s);
@@ -318,8 +335,9 @@ export class Game {
   setupRun() {
     const { river, leg, scene } = this;
     const spec = LAUNCHES[this.launchIdx];
+    // the rival is a launch of the same route (another one if you picked the route's usual rival)
     let rspec = launchById(leg.rival);
-    if (rspec.id === spec.id) rspec = LAUNCHES.find((l) => l.id !== spec.id);
+    if (rspec.id === spec.id || !this.fleet.includes(rspec)) rspec = this.fleet.find((l) => l.id !== spec.id) || LAUNCHES.find((l) => l.id !== spec.id);
     if (this.pMesh) scene.remove(this.pMesh);
     if (this.rMesh) scene.remove(this.rMesh);
     this.pMesh = this.launchMesh(spec, 'p');
@@ -1559,8 +1577,11 @@ export class Game {
   }
 
   pickLaunch(d) {
-    this.launchIdx = (this.launchIdx + d + LAUNCHES.length) % LAUNCHES.length;
-    save.launch = LAUNCHES[this.launchIdx].id;
+    const f = this.fleet, n = f.length;
+    const spec = f[((f.indexOf(LAUNCHES[this.launchIdx]) + d) % n + n) % n];
+    this.launchIdx = LAUNCHES.indexOf(spec);
+    save.launch = spec.id;
+    save.launchBy = { ...(save.launchBy || {}), [this.leg.fleet]: spec.id };
     persist();
     this.setupRun();
     this.renderMenu();
