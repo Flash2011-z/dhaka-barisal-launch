@@ -3,7 +3,7 @@ import { save, persist } from '../core/save.js';
 import { t, setLang, getLang, launchName } from '../core/i18n.js';
 import { Sound } from '../core/audio.js';
 import { Input } from '../core/input.js';
-import { LAUNCHES, launchById, fleetOf } from '../data/launches.js';
+import { LAUNCHES, launchById, fleetOf, mooredPicker } from '../data/launches.js';
 import { ROUTES, LEGS, RIVER_MIN_PER_SEC, GHAT_MIN_PER_SEC } from '../data/routes.js';
 import { River } from '../world/river.js';
 import { buildWater, Wake, WaterMirror, launchLights } from '../world/water.js';
@@ -190,79 +190,26 @@ export class Game {
       .map((p) => ({ s: p.at * L, en: p.en, bn: p.bn, quiet: bigs.some((b) => Math.abs(b.s - p.at * L) < 90) }));
     this.events = [...placeEv, ...bigs].sort((a, b) => a.s - b.s);
 
-    // other launches moored at Sadarghat, nose-in to the pontoon side by side (as in photos of the terminal),
-    // and two at the far bank. A few models are built and the rest are copies, which cost little memory.
-    this.moored = [];
-    this.mooredSrc = [];
-    // (the launches of the route, or the ones that lie at this ghat: Chandpur launches at Chandpur)
-    const extras = fleetOf(A.moored || leg.fleet).slice().reverse();
-    const slots = A.slots;
-    slots.forEach((s, i) => {
-      const spec = extras[i % extras.length];
-      let m;
-      if (i < extras.length) { m = buildLaunch(spec, { load: 0.3 + (i % 3) * 0.2, shadows: this.high }); this.mooredSrc.push(m); }
-      else {
-        // copy without the source's userData (it holds functions and objects that must not be copied)
-        const src = this.mooredSrc[i % extras.length], ud = src.userData;
-        src.userData = {}; m = src.clone(); src.userData = ud;
-        m.userData.lightSrc = src;    // shares its lights (materials), so the water reflects them the same way
-      }
-      const edge = this.ghatPoint(this.fromGhat, this.fromS, s, 0);
-      const h = side > 0 ? Math.PI / 2 : -Math.PI / 2;
-      m.position.set(edge.x - side * (spec.len / 2 + 0.6), 0, -edge.s);
-      m.rotation.y = -h;
-      m.userData.length = spec.len; m.userData.beam = spec.beam; m.userData.specId = spec.id;
-      scene.add(m);
-      this.moored.push(m);
-    });
-    for (let i = 0; i < 2; i++) {
-      const spec = extras[(i + 2) % extras.length];
-      const m = buildLaunch(spec, { load: 0.2 });
-      const s = -120 + i * 190;
-      m.position.set(river.edge(s, -side) + side * (spec.beam / 2 + 10), 0, -s);
-      m.rotation.y = -river.dir(s);
-      m.userData.length = spec.len; m.userData.beam = spec.beam;
-      scene.add(m);
-      this.moored.push(m);
-      this.mooredSrc.push(m);
-    }
-    // launches lying nose-in at the ghats on the way
-    // (the ones whose trip ends there: at Chandpur, the Chandpur launches)
-    const built = new Map(this.mooredSrc.map((m) => [m.userData.specId, m]));
+    // other launches moored at the ghats, nose-in to the pontoon side by side (as in photos of the
+    // terminals), and two at the far bank of the first ghat. Every berth holds a different real launch,
+    // never yours or the rival's: the ghat's own route first (Chandpur launches at Chandpur), then, at
+    // Sadarghat, launches of the other routes. The choice is new each time the game loads.
+    this.picker = mooredPicker();
+    this.reserved = [];
+    this.reserveRun(LAUNCHES[this.launchIdx]);
+    const originFleet = A.moored || leg.fleet;
+    this.mooredSlots = [
+      ...A.slots.map((s, i) => ({ at: 'origin', fleet: originFleet, own: !!A.moored, g: this.fromGhat, s0: this.fromS, s, side, turn: 0, load: 0.3 + (i % 3) * 0.2 })),
+      ...[0, 1].map((i) => ({ at: 'origin', fleet: originFleet, own: !!A.moored, far: true, s: -120 + i * 190, side, load: 0.2 }))
+    ];
     this.mooredStops = this.stopGhats.map((st) => {
-      const list = [];
-      const fleet = fleetOf(st.def.moored || st.next?.origin?.moored || leg.fleet);
-      st.slots.forEach((s, i) => {
-        const spec = fleet[(i + 3) % fleet.length];
-        let src = built.get(spec.id);
-        if (!src) {
-          src = buildLaunch(spec, { load: 0.3 + (i % 3) * 0.2, shadows: this.high });
-          src.userData.specId = spec.id; src.userData.length = spec.len; src.userData.beam = spec.beam;
-          built.set(spec.id, src);
-          this.mooredSrc.push(src);   // its lights switch on at night like the others
-        }
-        let m;
-        if (!src.parent) m = src;    // the first one at this ghat is the model itself
-        else { const ud = src.userData; src.userData = {}; m = src.clone(); src.userData = ud; m.userData.lightSrc = src; }
-        const len = spec.len, beam = spec.beam;
-        const edge = this.ghatPoint(st.g, st.s, st.s + s, 0);
-        m.position.set(edge.x - st.side * (len / 2 + 0.6), 0, -edge.s);
-        m.rotation.y = -(st.side > 0 ? Math.PI / 2 : -Math.PI / 2) - river.dir(st.s);
-        m.userData.length = len; m.userData.beam = beam;
-        scene.add(m);
-        list.push(m);
-      });
-      return { s: st.s, g: st.g, list };
+      const fleet = st.def.moored || st.next?.origin?.moored || leg.fleet;
+      const slots = st.slots.map((s, i) => ({ at: 'stop', fleet, own: true, g: st.g, s0: st.s, s: st.s + s, side: st.side, turn: river.dir(st.s), load: 0.3 + (i % 3) * 0.2 }));
+      this.mooredSlots.push(...slots);
+      return { s: st.s, g: st.g, slots, list: [] };
     });
-    // the moored launches are solid
-    for (const m of [...this.moored, ...this.mooredStops.flatMap((x) => x.list)]) {
-      const h = -m.rotation.y, n = 4, ud = m.userData;
-      const len = ud.length || 70, beam = ud.beam || 12;
-      for (let i = 0; i < n; i++) {
-        const o = (i / (n - 1) - 0.5) * (len - beam);
-        this.obstacles.push({ x: m.position.x + Math.sin(h) * o, s: -m.position.z + Math.cos(h) * o, r: beam / 2 });
-      }
-    }
+    for (const sl of this.mooredSlots) this.mooredMesh(sl, this.picker.take(sl.fleet, { own: sl.own }));
+    this.mooredLists();
     this.traffic = new Traffic(scene, river, leg);
     this.traffic.obstacles = this.obstacles;
     this.traffic.ghats = this.ghats;
@@ -277,6 +224,66 @@ export class Game {
     this.marker = mk;
     mk.visible = false;
     scene.add(mk);
+  }
+
+  // put a launch in a berth (replacing the one there): placed nose-in at the pontoon, or along the far
+  // bank, and solid like any moored launch
+  mooredMesh(sl, spec) {
+    const { scene, river } = this;
+    if (sl.m) scene.remove(sl.m);
+    const m = buildLaunch(spec, { load: sl.load, shadows: this.high });
+    m.userData.specId = spec.id; m.userData.length = spec.len; m.userData.beam = spec.beam;
+    if (sl.far) {
+      m.position.set(river.edge(sl.s, -sl.side) + sl.side * (spec.beam / 2 + 10), 0, -sl.s);
+      m.rotation.y = -river.dir(sl.s);
+    } else {
+      const edge = this.ghatPoint(sl.g, sl.s0, sl.s, 0);
+      m.position.set(edge.x - sl.side * (spec.len / 2 + 0.6), 0, -edge.s);
+      m.rotation.y = -(sl.side > 0 ? Math.PI / 2 : -Math.PI / 2) - sl.turn;
+    }
+    if (this.R?.night !== undefined) m.userData.setNight?.(this.R.night);
+    scene.add(m);
+    sl.m = m; sl.spec = spec;
+    // four circles along the hull (kept in the shared obstacle list, updated in place on a swap)
+    if (!sl.obs) { sl.obs = [0, 1, 2, 3].map(() => ({ x: 0, s: 0, r: 1 })); this.obstacles.push(...sl.obs); }
+    const h = -m.rotation.y;
+    sl.obs.forEach((o, i) => {
+      const off = (i / 3 - 0.5) * (spec.len - spec.beam);
+      Object.assign(o, { x: m.position.x + Math.sin(h) * off, s: -m.position.z + Math.cos(h) * off, r: spec.beam / 2 });
+    });
+    return m;
+  }
+
+  // the lists the frame loop uses: the first ghat's launches (hidden when far), every moored launch
+  // (night lights), and the launches at each ghat on the way
+  mooredLists() {
+    this.moored = this.mooredSlots.filter((x) => x.at === 'origin').map((x) => x.m);
+    this.mooredSrc = this.mooredSlots.map((x) => x.m);
+    for (const st of this.mooredStops) st.list = st.slots.map((x) => x.m);
+  }
+
+  // the rival for a player's launch: the route's usual rival, or another launch of the same route
+  rivalFor(spec) {
+    const r = launchById(this.leg.rival);
+    if (r.id !== spec.id && this.fleet.includes(r)) return r;
+    return this.fleet.find((l) => l.id !== spec.id && l.id !== r.id) || LAUNCHES.find((l) => l.id !== spec.id);
+  }
+
+  // your launch and the rival are at the ghat as themselves, so no berth may hold them: a berth holding
+  // the launch you just picked gets another launch (often the one you had before)
+  reserveRun(spec) {
+    const want = [spec, this.rivalFor(spec)].map((l) => l.id);
+    for (const id of want) this.picker.used.add(id);
+    for (const id of this.reserved) if (!want.includes(id)) this.picker.free(id);
+    this.reserved = want;
+    if (!this.mooredSlots) return;
+    let changed = false;
+    for (const sl of this.mooredSlots) {
+      if (!want.includes(sl.spec.id)) continue;
+      this.mooredMesh(sl, this.picker.take(sl.fleet, { own: sl.own }));
+      changed = true;
+    }
+    if (changed) this.mooredLists();
   }
 
   // world position on a ghat's outer (water) edge at river distance s, pushed out by `out` metres
@@ -336,8 +343,8 @@ export class Game {
     const { river, leg, scene } = this;
     const spec = LAUNCHES[this.launchIdx];
     // the rival is a launch of the same route (another one if you picked the route's usual rival)
-    let rspec = launchById(leg.rival);
-    if (rspec.id === spec.id || !this.fleet.includes(rspec)) rspec = this.fleet.find((l) => l.id !== spec.id) || LAUNCHES.find((l) => l.id !== spec.id);
+    const rspec = this.rivalFor(spec);
+    this.reserveRun(spec);
     if (this.pMesh) scene.remove(this.pMesh);
     if (this.rMesh) scene.remove(this.rMesh);
     this.pMesh = this.launchMesh(spec, 'p');
