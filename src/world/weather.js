@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 
-// Weather on the voyage: Dhaka's smog, evening mist on the river, and the kalbaishakhi, the sudden
-// pre-monsoon squall that sweeps in from the north-west with black cloud, driving rain, lightning and
-// steep waves. The storm (if this run has one) is placed along the route and builds, peaks and passes.
+// What the weather looks like: rain, the splashes it makes on the river, lightning bolts and the rainbow
+// after a shower. What the weather does, and when, is planned in climate.js.
 
 // Rain: streaks falling round the camera, slanted by the wind. One draw call; not reflected in the water.
 export class Rain {
@@ -20,14 +19,14 @@ export class Rain {
     g.setAttribute('aEnd', new THREE.BufferAttribute(end, 1));
     g.setAttribute('aSeed', new THREE.BufferAttribute(sp, 1));
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector2(6, 3) }, uAmt: { value: 0 }, uCol: { value: new THREE.Color('#c8d0d8') } },
+      uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector2(6, 3) }, uAmt: { value: 0 }, uCol: { value: new THREE.Color('#c8d0d8') }, uLen: { value: 0.9 }, uFall: { value: 22 } },
       transparent: true, depthWrite: false,
       vertexShader: `
         attribute float aEnd; attribute float aSeed;
-        uniform float uTime; uniform vec3 uCam; uniform vec2 uWind; uniform float uAmt;
+        uniform float uTime; uniform vec3 uCam; uniform vec2 uWind; uniform float uAmt; uniform float uLen; uniform float uFall;
         varying float vA;
         void main() {
-          float fall = 22.0 + aSeed * 6.0;
+          float fall = uFall + aSeed * 6.0;
           // wrap the drops in an 80 m box that moves with the camera
           vec3 p = position;
           p.y = mod(p.y - uTime * fall, 40.0);
@@ -37,7 +36,7 @@ export class Rain {
           p.y += uCam.y - 14.0;
           // the streak: 0.9 m long, along the fall direction
           vec3 dir = normalize(vec3(uWind.x, -fall, uWind.y));
-          p -= dir * aEnd * 0.9;
+          p -= dir * aEnd * uLen;
           vA = (aSeed < uAmt ? 1.0 : 0.0) * (0.35 + aEnd * 0.4);
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
         }`,
@@ -51,32 +50,274 @@ export class Rain {
     this.lines.visible = false;
     scene.add(this.lines);
   }
-  update(dt, amount, camPos, windX, windZ, night) {
+  update(dt, amount, camPos, windX, windZ, night, hail = 0) {
     const u = this.mat.uniforms;
     u.uTime.value += dt;
     u.uAmt.value = amount;
+    // drizzle: fine, short, slow; a downpour: long heavy streaks; hail: short white pellets falling fast
+    u.uLen.value = hail > 0.3 ? 0.25 : 0.35 + amount * 0.75;
+    u.uFall.value = hail > 0.3 ? 30 : 12 + amount * 12;
     u.uCam.value.copy(camPos);
     u.uWind.value.set(windX, windZ);
-    u.uCol.value.set(night > 0.5 ? '#6a7484' : '#c8d0d8');
+    u.uCol.value.set(hail > 0.3 ? '#f4f6f8' : night > 0.5 ? '#6a7484' : '#c8d0d8');
     this.lines.visible = amount > 0.01;
   }
 }
 
-// The storm plan for one run. mode: 'auto' (sometimes), 'clear' (never), 'storm' (always).
-export function planStorm(mode, L) {
-  const on = mode === 'storm' || (mode !== 'clear' && Math.random() < 0.3);
-  if (!on) return null;
-  // somewhere on the open river, after Munshiganj, with time to ride it out before Chandpur
-  const s0 = L * (0.42 + Math.random() * 0.2);
-  return { s0, rise: 700, hold: 900 + Math.random() * 500, fall: 800 };
+
+// Raindrops hitting the river round the camera: small rings that open and fade. One draw call.
+export class Splashes {
+  constructor(scene, n = 900) {
+    const pos = new Float32Array(n * 3), seed = new Float32Array(n);
+    for (let i = 0; i < n; i++) { pos.set([(Math.random() - 0.5) * 70, 0.06, (Math.random() - 0.5) * 70], i * 3); seed[i] = Math.random(); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uAmt: { value: 0 }, uScale: { value: 600 }, uCol: { value: new THREE.Color('#dfe6ea') } },
+      transparent: true, depthWrite: false,
+      vertexShader: `
+        attribute float aSeed;
+        uniform float uTime; uniform vec3 uCam; uniform float uAmt; uniform float uScale;
+        varying float vPh; varying float vOn; varying float vSq;
+        void main() {
+          float rate = 1.6 + aSeed * 1.4;
+          float cyc = uTime * rate + aSeed * 17.0;
+          vPh = fract(cyc);
+          // each cycle the drop lands somewhere new
+          float k = floor(cyc);
+          vec3 p = position;
+          p.x += fract(sin(k * 12.9898 + aSeed * 78.233) * 43758.5453) * 9.0;
+          p.z += fract(sin(k * 39.346 + aSeed * 11.135) * 24634.6345) * 9.0;
+          p.xz = mod(p.xz - uCam.xz + 35.0, 70.0) - 35.0 + uCam.xz;
+          vOn = aSeed < uAmt ? 1.0 : 0.0;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          // the ring lies flat on the water: squash it as the camera looks across it
+          vSq = clamp(abs(normalize(uCam - p).y) * 1.2, 0.12, 1.0);
+          gl_PointSize = vOn * uScale * 0.45 / -mv.z;
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `
+        uniform vec3 uCol; varying float vPh; varying float vOn; varying float vSq;
+        void main() {
+          if (vOn < 0.5) discard;
+          vec2 c = gl_PointCoord - 0.5;
+          c.y /= vSq;
+          float r = length(c);
+          float rad = 0.08 + vPh * 0.4;
+          float ring = 1.0 - smoothstep(0.0, 0.05, abs(r - rad));
+          // the little crown of spray at the start
+          float dot = (1.0 - smoothstep(0.0, 0.1, r)) * (1.0 - smoothstep(0.0, 0.2, vPh));
+          float a = max(ring * (1.0 - vPh), dot) * 0.5;
+          if (a < 0.01) discard;
+          gl_FragColor = vec4(uCol, a);
+        }`
+    });
+    this.pts = new THREE.Points(g, this.mat);
+    this.pts.frustumCulled = false;
+    this.pts.layers.set(1);
+    this.pts.visible = false;
+    scene.add(this.pts);
+  }
+  update(dt, amount, camPos, night, viewH) {
+    const u = this.mat.uniforms;
+    u.uTime.value += dt;
+    u.uAmt.value = amount;
+    u.uCam.value.copy(camPos);
+    u.uScale.value = viewH || 600;
+    u.uCol.value.set(night > 0.5 ? '#7a8494' : '#dfe6ea');
+    this.pts.visible = amount > 0.02 && camPos.y < 60;
+  }
 }
 
-// storm strength 0..1 at river distance s
-export function stormAt(plan, s) {
-  if (!plan) return 0;
-  const { s0, rise, hold, fall } = plan;
-  const sm = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
-  if (s < s0) return sm((s - (s0 - rise)) / rise);
-  if (s < s0 + hold) return 1;
-  return 1 - sm((s - s0 - hold) / fall);
+// A lightning bolt: a jagged, branching ribbon of light from the cloud base to the ground, facing the
+// camera, that flickers through two or three strokes in a third of a second.
+export class Bolts {
+  constructor(scene) {
+    this.scene = scene;
+    this.mat = new THREE.MeshBasicMaterial({ color: '#eef1ff', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide });
+    this.mesh = null;
+    this.t = 1;
+  }
+  // strike at bearing (radians, 0 = +z) and distance (m) from the camera
+  strike(cam, bearing, dist) {
+    if (this.mesh) { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); }
+    const base = new THREE.Vector3(cam.x + Math.sin(bearing) * dist, 0, cam.z + Math.cos(bearing) * dist);
+    const top = 380 + Math.random() * 260;
+    const w = Math.max(1.2, dist * 0.0026);
+    const tri = [];
+    const view = new THREE.Vector3(), side = new THREE.Vector3(), seg = new THREE.Vector3();
+    const strip = (pts, width) => {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        seg.subVectors(b, a); view.subVectors(a, cam);
+        side.crossVectors(seg, view).normalize();
+        const wa = width * (1 - i / pts.length * 0.5), wb = width * (1 - (i + 1) / pts.length * 0.5);
+        const a1 = a.clone().addScaledVector(side, wa), a2 = a.clone().addScaledVector(side, -wa);
+        const b1 = b.clone().addScaledVector(side, wb), b2 = b.clone().addScaledVector(side, -wb);
+        tri.push(a1, a2, b1, a2, b2, b1);
+      }
+    };
+    const path = (from, to, n, jag) => {
+      const pts = [from.clone()];
+      for (let i = 1; i < n; i++) {
+        const p = from.clone().lerp(to, i / n);
+        p.x += (Math.random() - 0.5) * jag; p.z += (Math.random() - 0.5) * jag; p.y += (Math.random() - 0.5) * jag * 0.3;
+        pts.push(p);
+      }
+      pts.push(to.clone());
+      return pts;
+    };
+    const start = base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 120, top, (Math.random() - 0.5) * 120));
+    const main = path(start, base, 18, 70);
+    strip(main, w);
+    // a few branches that fork off and die out in the air
+    const nb = 2 + Math.floor(Math.random() * 4);
+    for (let k = 0; k < nb; k++) {
+      const i = 2 + Math.floor(Math.random() * 10), from = main[i];
+      const to = from.clone().add(new THREE.Vector3((Math.random() - 0.5) * 220, -60 - Math.random() * 140, (Math.random() - 0.5) * 220));
+      strip(path(from, to, 7, 40), w * 0.45);
+    }
+    const g = new THREE.BufferGeometry().setFromPoints(tri);
+    this.mesh = new THREE.Mesh(g, this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.layers.set(1);
+    this.scene.add(this.mesh);
+    this.t = 0;
+    this.fade = Math.max(0.25, 1 - dist / 4000);
+  }
+  update(dt) {
+    if (!this.mesh) return;
+    this.t += dt;
+    const t = this.t;
+    // return strokes: on, off, on, off, a last fading glow
+    const k = t < 0.06 ? 1 : t < 0.1 ? 0.1 : t < 0.16 ? 0.9 : t < 0.21 ? 0.15 : t < 0.36 ? 0.8 * (1 - (t - 0.21) / 0.15) : 0;
+    this.mat.opacity = k * this.fade;
+    if (t > 0.4) { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh = null; }
+  }
+}
+
+// The rainbow after a shower: on the far side of the sky from the sun, 42 degrees from the point
+// opposite it, red on the outside; a fainter second bow at 51 degrees with its colours reversed.
+export class Rainbow {
+  constructor(scene) {
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: { uAnti: { value: new THREE.Vector3(0, -1, 0) }, uAmt: { value: 0 } },
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide, fog: false,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() { vDir = normalize((modelMatrix * vec4(position, 1.0)).xyz - cameraPosition); gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `
+        uniform vec3 uAnti; uniform float uAmt; varying vec3 vDir;
+        vec3 spectrum(float t) {   // 0 violet .. 1 red
+          float hue = (1.0 - t) * 0.76;
+          vec3 k = clamp(abs(fract(hue + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+          return k * k * (3.0 - 2.0 * k);
+        }
+        void main() {
+          vec3 d = normalize(vDir);
+          float ang = degrees(acos(clamp(dot(d, uAnti), -1.0, 1.0)));
+          float t1 = (ang - 40.4) / 2.0;
+          float p1 = smoothstep(0.0, 0.15, t1) * (1.0 - smoothstep(0.85, 1.0, t1));
+          float t2 = (ang - 50.2) / 3.2;
+          float p2 = smoothstep(0.0, 0.15, t2) * (1.0 - smoothstep(0.85, 1.0, t2)) * 0.35;
+          vec3 col = spectrum(clamp(t1, 0.0, 1.0)) * p1 + spectrum(1.0 - clamp(t2, 0.0, 1.0)) * p2;
+          // the sky inside the bow is a little brighter, and Alexander's dark band lies between the two
+          col += vec3(0.05) * (1.0 - smoothstep(30.0, 40.5, ang)) * step(ang, 40.5);
+          float a = uAmt * smoothstep(0.0, 0.06, d.y) * (1.0 - smoothstep(0.55, 0.95, d.y));
+          gl_FragColor = vec4(col * a * 0.8, 1.0);
+        }`
+    });
+    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = -1;
+    this.mesh.visible = false;
+    this.mesh.layers.set(1);
+    scene.add(this.mesh);
+  }
+  update(amount, sunDir, camPos, far) {
+    this.mat.uniforms.uAmt.value = amount;
+    this.mat.uniforms.uAnti.value.copy(sunDir).negate();
+    this.mesh.position.copy(camPos);
+    this.mesh.scale.setScalar(far * 0.8);
+    this.mesh.visible = amount > 0.01;
+  }
+}
+
+// A veil over the sky dome: river fog and heavy rain swallow the sky as well as the land; and the wall of
+// a storm on its way, dark slate with a ragged top edge and grey shafts of rain hanging under it, climbing
+// from the horizon it comes from until it covers the sky, then sinking away the way it goes.
+export class SkyVeil {
+  constructor(scene) {
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uFogCol: { value: new THREE.Color() }, uFog: { value: 0 }, uRain: { value: 0 }, uTime: { value: 0 },
+        uWall: { value: 0 }, uWallDir: { value: new THREE.Vector2(1, 0) }, uWallDark: { value: 1 }, uFlash: { value: 0 }
+      },
+      transparent: true, depthWrite: false, side: THREE.BackSide, fog: false,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() { vDir = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `
+        uniform vec3 uFogCol; uniform float uFog; uniform float uRain; uniform float uTime;
+        uniform float uWall; uniform vec2 uWallDir; uniform float uWallDark; uniform float uFlash;
+        varying vec3 vDir;
+        float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+        float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * n2(p); p *= 2.03; a *= 0.5; } return s; }
+        void main() {
+          vec3 d = normalize(vDir);
+          float el = d.y;
+          // fog and rain: thickest at the horizon
+          float veil = max(uFog * mix(1.0, 0.82, smoothstep(0.0, 0.7, el)), uRain * 0.75 * (1.0 - smoothstep(-0.05, 0.45, el)));
+          vec3 col = uFogCol;
+          float a = veil;
+          if (uWall > 0.001) {
+            vec2 hz = normalize(d.xz + vec2(1e-5));
+            float ca = dot(hz, uWallDir);
+            float az = atan(d.z, d.x);
+            float th = mix(0.35, -1.3, pow(uWall, 1.4));
+            float sector = smoothstep(th, th + 0.55, ca);
+            float nz = fbm(vec2(az * 5.0, el * 6.0) + vec2(uTime * 0.015, 0.0));
+            float top = mix(0.015, 1.05, uWall) * (0.35 + 0.65 * smoothstep(th, th + 1.2, ca)) + (nz - 0.5) * 0.16 * (0.4 + uWall);
+            float cloud = (1.0 - smoothstep(top - 0.04, top + 0.03, el)) * sector;
+            // the shelf cloud's lighter, layered underside just below the leading edge
+            float shelf = smoothstep(top - 0.16, top - 0.03, el) * (1.0 - smoothstep(top - 0.03, top, el));
+            vec3 dark = uFogCol * mix(0.62, 0.38, uWallDark);
+            vec3 wc = mix(dark, uFogCol * 0.95, shelf * (0.35 + 0.4 * nz));
+            // shafts of rain hanging from the cloud base toward the horizon
+            float shafts = fbm(vec2(az * 26.0, el * 1.5 - uTime * 0.05));
+            float low = 1.0 - smoothstep(0.0, max(0.05, top * 0.45), el);
+            wc = mix(wc, uFogCol * 0.75, low * smoothstep(0.45, 0.75, shafts) * 0.7);
+            // lightning inside the cloud
+            wc += vec3(0.75, 0.8, 1.0) * uFlash * 0.55 * (0.4 + nz);
+            float wa = cloud * mix(0.75, 0.97, uWallDark);
+            col = mix(col, wc, wa);
+            a = max(a, wa);
+          }
+          if (a < 0.003) discard;
+          gl_FragColor = vec4(col, a);
+        }`
+    });
+    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 32), this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = -1;
+    this.mesh.visible = false;
+    scene.add(this.mesh);
+  }
+  update(dt, w, fogCol, flash, camPos, far) {
+    const u = this.mat.uniforms;
+    u.uTime.value += dt;
+    u.uFogCol.value.copy(fogCol);
+    u.uFog.value = w.fog;
+    u.uRain.value = w.rain;
+    u.uWall.value = w.wall;
+    u.uWallDark.value = w.wallDark;
+    u.uWallDir.value.set(Math.sin(w.wallDir), Math.cos(w.wallDir));
+    u.uFlash.value = flash;
+    this.mesh.position.copy(camPos);
+    this.mesh.scale.setScalar(far * 0.82);
+    this.mesh.visible = w.fog > 0.01 || w.rain > 0.01 || w.wall > 0.005;
+  }
 }

@@ -180,6 +180,32 @@ export const leafTex = () => once('leaf', () => {
   return finish(c, { repeat: false, aniso: 4 });
 });
 
+// Foliage for the tree crowns: overlapping leaf clusters in light and dark greys (the vertex colour gives
+// the green), with gaps between them. Tiled over each crown with alpha test and both faces drawn, so the
+// crown has a ragged edge and you glimpse the shaded far side through the gaps, as in a real tree.
+export const foliageTex = () => once('foliage', () => {
+  const S = 256, c = cv(S, S), x = c.getContext('2d'), r = rng(63);
+  x.clearRect(0, 0, S, S);
+  const leaf = (px, py, sz, v) => {
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      if (px + ox < -20 || px + ox > S + 20 || py + oy < -20 || py + oy > S + 20) continue;
+      x.fillStyle = `rgb(${v},${v},${v})`;
+      x.beginPath(); x.ellipse(px + ox, py + oy, sz, sz * 0.55, r() * 3.14, 0, 7); x.fill();
+    }
+  };
+  // clusters of leaves, darker inside a cluster and lit at its top edge
+  for (let i = 0; i < 70; i++) {
+    const cx = r() * S, cy = r() * S, R = 10 + r() * 16;
+    for (let k = 0; k < 28; k++) {
+      const a = r() * 6.283, d = Math.sqrt(r()) * R;
+      const px = cx + Math.cos(a) * d, py = cy + Math.sin(a) * d * 0.8;
+      const lit = (cy - py) / R;   // top of the cluster catches the light
+      leaf(px, py, 2.5 + r() * 3.5, Math.max(70, Math.min(255, Math.floor(165 + lit * 70 + (r() - 0.5) * 60))));
+    }
+  }
+  return finish(c, { repeat: true, aniso: 4 });
+});
+
 // Concrete with seams for bridges and embankments.
 export const concreteTex = () => once('concrete', () => {
   const S = 256, c = cv(S, S), x = c.getContext('2d'), r = rng(71);

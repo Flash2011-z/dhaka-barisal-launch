@@ -31,7 +31,8 @@ To stop it, press `Ctrl + C` in the terminal.
 - **Engine bells:** each throttle change rings the order down to the engine room (stop or slow 1, half 2, full 3, astern 4), and the engine room rings back.
 - **Tying up:** at Chandpur the crew throw ropes from the bow and stern to the pontoon and haul her in.
 - **Smoothness:** on a slow phone the game lowers its resolution by itself, and if that is not enough it turns off shadows and then the glow. Settings → **Show FPS** puts a frame counter at the bottom of the screen.
-- **Weather (Settings):** *Changing* gives a kalbaishakhi storm on some runs, *Clear* never, *Storm* always. When the black clouds come, slow down and keep the bow into the waves: at full speed she rolls hard and the passengers suffer.
+- **Weather (Settings):** *Real seasons* picks a new day of the year for every run, with the weather that season brings: dry haze and dense river fog after midnight in winter; the kalbaishakhi squall (black wall of cloud from the north-west, a hush, the gust front, a downpour, sometimes hail, then a rainbow if the sun is out) before the monsoon; showers, drizzle, monsoon squalls and the odd depression in the Bay in the monsoon; clearing skies and evening mist in autumn. The ghat shows the date and the morning forecast (right most of the time). *Clear*, *Monsoon rain*, *Kalbaishakhi* and *Winter fog* fix the weather. When a squall comes, slow down and keep the bow into the waves: at full speed she rolls hard and the passengers suffer.
+- **Sun and azan:** the sun follows its real path for the run's date, and the azan comes at that day's real prayer times for the river (Islamic Foundation method). Each call is taken up by several mosques one after another, each heard from its place on the bank: louder as you pass, fading behind.
 - Keyboard: ← → (or A D) turn the wheel (it returns to straight when you let go), ↑ ↓ throttle, Space horn, Enter depart, C camera, P pause.
 
 ## The route
@@ -66,7 +67,9 @@ If the game stutters, go one level down. Low and Medium also see less far into t
 | `src/ships/undock.js` | Backs the rival launch out of its nose-first berth at departure |
 | `src/ships/smallcraft.js` | Country boats, engine boats and sand bulkheads (smooth lofted hulls, painted bands) |
 | `src/world/smoke.js` | Exhaust smoke from the launches, and brick-kiln chimney smoke on the banks |
-| `src/world/weather.js` | Rain, and the kalbaishakhi storm's place on the route (smog, mist and the sky's colours are in `sky.js`) |
+| `src/world/climate.js` | The run's date, the real sun and prayer times, and the seasonal weather plan (squalls, showers, drizzle, fog, depressions) |
+| `src/world/weather.js` | What the weather looks like: rain, splashes on the river, lightning bolts, the storm wall and fog over the sky, the rainbow (smog, mist and the sky's colours are in `sky.js`) |
+| `src/world/azan.js` | The calls to prayer, each placed at a mosque on the bank |
 | `src/world/ropes.js` | The mooring ropes thrown to the pontoon at Chandpur |
 | `src/world/hullFoam.js` | White water along both sides of the hull, the bow cushion, the stern wash, and bow spray |
 | `src/core/input.js` | The ship's wheel, steering, throttle keys, and the camera drag and pinch |
