@@ -26,25 +26,25 @@ export class Rain {
     g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 2));
     g.instanceCount = n;
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector2(6, 3) }, uAmt: { value: 0 }, uCol: { value: new THREE.Color('#c8d0d8') }, uLen: { value: 0.9 }, uFall: { value: 9 }, uHail: { value: 0 }, uPx: { value: 0.002 } },
+      uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector2(6, 3) }, uAmt: { value: 0 }, uCol: { value: new THREE.Color('#c8d0d8') }, uLen: { value: 0.9 }, uFall: { value: 9 }, uHail: { value: 0 }, uPx: { value: 0.002 }, uDrop: { value: 0 }, uDrift: { value: new THREE.Vector2() } },
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
       vertexShader: `
         attribute vec3 aOff; attribute vec2 aSeed;
-        uniform float uTime; uniform vec3 uCam; uniform vec2 uWind; uniform float uAmt; uniform float uLen; uniform float uFall; uniform float uHail; uniform float uPx;
+        uniform float uTime; uniform vec3 uCam; uniform vec2 uWind; uniform float uAmt; uniform float uLen; uniform float uFall; uniform float uHail; uniform float uPx; uniform float uDrop; uniform vec2 uDrift;
         varying vec2 vUv; varying float vA;
         void main() {
           float fall = uFall * (0.8 + aSeed.y * 0.4);
           vec3 vel = vec3(uWind.x, -fall, uWind.y);
-          // wrap the drops in a column that moves with the camera, from the water up to well above it (a chase
-          // camera high over the deck looks down through all of it), drifting with the wind
-          float H = max(30.0, uCam.y + 16.0);
+          // wrap the drops in a fixed column from the water up to 50 m (a chase camera high over the deck
+          // looks down through all of it) that moves sideways with the camera. How far the rain has fallen
+          // and drifted is added up frame by frame (uDrop, uDrift), so a change in the rain's strength or a
+          // gust never makes the drops jump back up; each drop falls a little faster or slower than the rest.
+          const float H = 50.0;
           vec3 p = aOff;
-          float t = uTime + aSeed.x * 30.0;
-          p.y = mod(p.y / 30.0 * H - t * fall, H);
-          float age = (H - p.y) / fall;
-          p.xz += uWind * age;
+          float k = 0.8 + aSeed.y * 0.4;
+          p.y = mod(p.y / 30.0 * H - uDrop * k - aSeed.x * 300.0, H);
+          p.xz += uDrift * k;
           p.xz = mod(p.xz - uCam.xz + 45.0, 90.0) - 45.0 + uCam.xz;
-          p.y += max(0.0, uCam.y - 14.0) * (H > 30.5 ? 0.0 : 1.0);
           vec3 dir = normalize(vel);
           vec3 toCam = p - cameraPosition;
           float dist = length(toCam);
@@ -56,7 +56,7 @@ export class Rain {
           vec3 w = p + side * position.x * wid + dir * position.y * len;
           vUv = vec2(position.x * 2.0, -position.y);
           // a drop only shows while it is raining hard enough for it; far drops and drops very close fade
-          float on = step(aSeed.x, uAmt);
+          float on = smoothstep(aSeed.x - 0.04, aSeed.x + 0.04, uAmt);   // drops fade in and out as the rain swells, never blink
           vA = on * (0.4 + 0.6 * fract(aSeed.y * 7.13)) * smoothstep(0.6, 2.0, dist) * (1.0 - smoothstep(25.0, 45.0, dist));
           vA *= clamp(0.008 / wid, 0.3, 1.0);   // far streaks, widened to a pixel and more, stay faint rather than turning into bars
           gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
@@ -86,6 +86,11 @@ export class Rain {
     u.uPx.value = px;
     u.uTime.value += dt;
     u.uAmt.value = amount;
+    // the distance fallen and drifted, added up (see the shader)
+    const fallNow = hail > 0.3 ? 14 : 5 + amount * 4.5;
+    u.uDrop.value = (u.uDrop.value + dt * fallNow) % 1e5;
+    u.uDrift.value.x = (u.uDrift.value.x + dt * windX) % 9e3;
+    u.uDrift.value.y = (u.uDrift.value.y + dt * windZ) % 9e3;
     // drizzle: fine and slow; a downpour: heavy drops near terminal speed; hail: short white pellets
     u.uHail.value = hail > 0.3 ? 1 : 0;
     u.uLen.value = 0.6 + amount * 0.5;
