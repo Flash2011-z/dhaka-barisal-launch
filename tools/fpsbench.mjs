@@ -31,7 +31,10 @@ const SCENES = {
   // the storm at its height (rain, lightning, steep waves), late afternoon
   storm: `place(0.55, 16.5 * 60, 'storm')`,
   // full night mid-river: launch lights, searchlight, glow
-  night: `place(0.45, 19.5 * 60, null)`
+  night: `place(0.45, 19.5 * 60, null)`,
+  // the ilish grounds off Chandpur: the most fishing boats and nets, by day and by night (lanterns)
+  fishing: `place(0.86, 16 * 60, null); game.fishing?.reset(200, game.player.s)`,
+  fishnight: `place(0.86, 19.5 * 60, null); game.fishing?.reset(200, game.player.s)`
 };
 
 const results = [];

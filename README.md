@@ -32,6 +32,7 @@ To stop it, press `Ctrl + C` in the terminal.
 - **Tying up:** at Chandpur the crew throw ropes from the bow and stern to the pontoon and haul her in.
 - **Smoothness:** on a slow phone the game lowers its resolution by itself, and if that is not enough it turns off shadows and then the glow. Settings → **Show FPS** puts a frame counter at the bottom of the screen.
 - **Weather (Settings):** *Real seasons* picks a new day of the year for every run, with the weather that season brings: dry haze and dense river fog after midnight in winter; the kalbaishakhi squall (black wall of cloud from the north-west, a hush, the gust front, a downpour, sometimes hail, then a rainbow if the sun is out) before the monsoon; showers, drizzle, monsoon squalls and the odd depression in the Bay in the monsoon; clearing skies and evening mist in autumn. The ghat shows the date and the morning forecast (right most of the time). *Clear*, *Monsoon rain*, *Kalbaishakhi* and *Winter fog* fix the weather. When a squall comes, slow down and keep the bow into the waves: at full speed she rolls hard and the passengers suffer.
+- **Fishing boats:** on the Meghna the ilish boats lay their drift nets across the river: a line of white and orange floats with a flag (and at night a lantern) on a bamboo at the far end. Go round the end; run over a net and the fishermen want paying for it. A fast pass close to a small boat rocks it with your wash. In the October ilish ban and in the March–April sanctuaries hardly a net is out.
 - **Sun and azan:** the sun follows its real path for the run's date, and the azan comes at that day's real prayer times for the river (Islamic Foundation method). Each call is taken up by several mosques one after another, each heard from its place on the bank: louder as you pass, fading behind.
 - Keyboard: ← → (or A D) turn the wheel (it returns to straight when you let go), ↑ ↓ throttle, Space horn, Enter depart, C camera, P pause.
 
@@ -65,7 +66,8 @@ If the game stutters, go one level down. Low and Medium also see less far into t
 | `src/ships/launchBuilder.js` | Builds a 3D launch from code (hull, decks, cabins, lights, flag) |
 | `src/ships/physics.js` | How the launch moves and rolls; overloading weakens stability here |
 | `src/ships/undock.js` | Backs the rival launch out of its nose-first berth at departure |
-| `src/ships/smallcraft.js` | Country boats, engine boats and sand bulkheads (smooth lofted hulls, painted bands) |
+| `src/ships/smallcraft.js` | Country boats, engine boats, sand bulkheads, ilish fishing boats, cast-net dingis and bamboo lift nets (smooth lofted hulls, painted bands) |
+| `src/ships/fishing.js` | The fishermen, new every trip: ilish boats with drift nets laid across the Meghna (thickest round Chandpur and down the lower Meghna to Bhola), cast-net dingis near the banks, lift nets at the water's edge, hurricane lanterns and their reflections at night, and the ilish season (the October ban, the March–April sanctuaries) |
 | `src/world/smoke.js` | Exhaust smoke from the launches, and brick-kiln chimney smoke on the banks |
 | `src/world/climate.js` | The run's date, the real sun and prayer times, and the seasonal weather plan (squalls, showers, drizzle, fog, depressions) |
 | `src/world/weather.js` | What the weather looks like: rain, splashes on the river, lightning bolts, the storm wall and fog over the sky, the rainbow (smog, mist and the sky's colours are in `sky.js`) |
