@@ -136,12 +136,25 @@ export class Game {
       scene.add(g);
     }
     this.ghats = [{ g: this.fromGhat, len: A.len, side }, { g: this.toGhat, len: B.len, side: sideB }];
-    for (const gh of [this.fromGhat, this.toGhat]) gh.traverse((o) => { if (o.isMesh) { o.castShadow = this.high; o.receiveShadow = this.high; } });
+    // a long voyage passes the ghats between its legs (Chandpur on the way to Barisal): the pontoon, its
+    // crowd and lights, and launches lying at it. You sail past; they are solid like any other ghat.
+    this.stopGhats = (leg.stops || []).map((st) => {
+      const G = st.ghat, s = st.at * river.L + 45;
+      const g = buildGhat({ len: G.len, side: st.side, crowd: this.quality === 'low' ? G.crowd / 2 : G.crowd, big: G.big, bn: G.bn, en: G.en, seed: G.seed });
+      g.userData.side = st.side;
+      g.position.set(river.edge(s, st.side), 0, -s);
+      g.rotation.y = -river.dir(s);
+      g.updateMatrixWorld(true);
+      scene.add(g);
+      this.ghats.push({ g, len: G.len, side: st.side });
+      return { g, s, side: st.side, def: G, slots: (st.next?.origin?.slots || []).slice(0, this.quality === 'low' ? 3 : 6) };
+    });
+    for (const gh of [this.fromGhat, this.toGhat, ...this.stopGhats.map((x) => x.g)]) gh.traverse((o) => { if (o.isMesh) { o.castShadow = this.high; o.receiveShadow = this.high; } });
     // keep trees and houses off the ghats, the landmarks and the bridge approaches
     const L = river.L;
     const avoid = [
       // the pontoons, and the terminal building behind them; the city comes right up behind
-      ...[[side, this.fromS, A], [sideB, this.toS, B]].flatMap(([sd, s, g]) => [
+      ...[[side, this.fromS, A], [sideB, this.toS, B], ...this.stopGhats.map((x) => [x.side, x.s, x.def])].flatMap(([sd, s, g]) => [
         { side: sd, s0: s - g.len / 2 - 15, s1: s + g.len / 2 + 15, d: 46 },
         { side: sd, s0: s - (g.big ? 95 : 40), s1: s + (g.big ? 95 : 40), d: g.big ? 92 : 64 }
       ])
@@ -206,8 +219,24 @@ export class Game {
       this.moored.push(m);
       this.mooredSrc.push(m);
     }
+    // launches lying nose-in at the ghats on the way
+    this.mooredStops = this.stopGhats.map((st) => {
+      const list = [];
+      st.slots.forEach((s, i) => {
+        const src = this.mooredSrc[(i + 3) % this.mooredSrc.length], ud = src.userData;
+        src.userData = {}; const m = src.clone(); src.userData = ud;
+        const len = ud.length || 70, beam = ud.beam || 12;
+        const edge = this.ghatPoint(st.g, st.s, st.s + s, 0);
+        m.position.set(edge.x - st.side * (len / 2 + 0.6), 0, -edge.s);
+        m.rotation.y = -(st.side > 0 ? Math.PI / 2 : -Math.PI / 2) - river.dir(st.s);
+        m.userData.length = len; m.userData.beam = beam;
+        scene.add(m);
+        list.push(m);
+      });
+      return { s: st.s, g: st.g, list };
+    });
     // the moored launches are solid
-    for (const m of this.moored) {
+    for (const m of [...this.moored, ...this.mooredStops.flatMap((x) => x.list)]) {
       const h = -m.rotation.y, n = 4, ud = m.userData;
       const len = ud.length || 70, beam = ud.beam || 12;
       for (let i = 0; i < n; i++) {
@@ -217,7 +246,8 @@ export class Game {
     }
     this.traffic = new Traffic(scene, river, leg);
     this.traffic.obstacles = this.obstacles;
-    this.traffic.keepClear = [{ s0: this.fromS - 260, s1: this.fromS + 260, side, d: 150 }, { s0: this.toS - 320, s1: this.toS + 200, side: sideB, d: 110 }];
+    this.traffic.keepClear = [{ s0: this.fromS - 260, s1: this.fromS + 260, side, d: 150 }, { s0: this.toS - 320, s1: this.toS + 200, side: sideB, d: 110 },
+      ...this.stopGhats.map((x) => ({ s0: x.s - 300, s1: x.s + 300, side: x.side, d: 130 }))];
     this.traffic.bridges = this.bridges;
     this.traffic.shadows = this.high;
 
@@ -1274,7 +1304,7 @@ export class Game {
     wx.smog = this.leg.smog ? clamp(1 - p.s / this.leg.smog, 0, 1) : 0;
     wx.mist = clamp((nPrev - 0.35) / 0.4, 0, 1) * (0.55 + 0.45 * clamp(p.s / river.L, 0, 1)) * (1 - st);
     wx.flash = R.flash;
-    this.sky.update(mins, new THREE.Vector3(p.x, 0, -p.s), cam.position, this.water);
+    this.sky.update(mins % 1440, new THREE.Vector3(p.x, 0, -p.s), cam.position, this.water);
     // the squall blows from the north-west
     this.rain.update(dt, clamp((st - 0.25) / 0.6, 0, 1), cam.position, (R.windX || 0) * 0.5, (R.windZ || 0) * 0.5, nPrev);
     const n = this.sky.night;
@@ -1285,6 +1315,7 @@ export class Game {
       this.lm.setNight(n);
       this.fromGhat.userData.setNight(n);
       this.toGhat.userData.setNight(n);
+      for (const x of this.stopGhats) x.g.userData.setNight(n);
     }
     const u = this.water.userData.uniforms;
     u.uTime.value += dt;
@@ -1292,10 +1323,15 @@ export class Game {
     u.uWave.value = 0.3 + w * 0.9;
     const k = clamp(p.s / river.L, 0, 1);
     // the Buriganga is dark and grey-green; the Meghna is wide and silty brown (each leg can set its own)
+    // a long voyage lists a colour at each point along it (water.at), changing river by river
     const wc = this.leg.water || { deep: ['#2a302a', '#4d4535'], shallow: ['#46503f', '#7d6f52'] };
+    const wat = wc.at || [0, 1];
+    let wi = 0;
+    while (wi < wat.length - 2 && k > wat[wi + 1]) wi++;
+    const wk = clamp((k - wat[wi]) / (wat[wi + 1] - wat[wi] || 1), 0, 1);
     const wcol = this.tmpC1 || (this.tmpC1 = new THREE.Color());
-    u.uDeep.value.set(wc.deep[0]).lerp(wcol.set(wc.deep[1]), k);
-    u.uShallow.value.set(wc.shallow[0]).lerp(wcol.set(wc.shallow[1]), k);
+    u.uDeep.value.set(wc.deep[wi]).lerp(wcol.set(wc.deep[wi + 1]), wk);
+    u.uShallow.value.set(wc.shallow[wi]).lerp(wcol.set(wc.shallow[wi + 1]), wk);
     this.water.position.set(Math.round(cam.position.x / 20) * 20, 0, Math.round(cam.position.z / 20) * 20);
     this.wake.update(dt, 1 - n * 0.6);
     this.smoke.update(dt, (R.windX || 0) * 0.5, (R.windZ || 0) * 0.5, n);
@@ -1333,6 +1369,11 @@ export class Game {
     const far = p.s > 1300;
     for (const m of this.moored) m.visible = !far;
     this.fromGhat.visible = p.s < 1800;
+    for (const st of this.mooredStops) {
+      const near = Math.abs(p.s - st.s) < 2600;
+      st.g.visible = near;
+      for (const m of st.list) m.visible = near;
+    }
   }
 
   resize() {
