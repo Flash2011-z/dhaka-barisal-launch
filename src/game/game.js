@@ -16,7 +16,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SkySystem } from '../world/sky.js';
 import { Rain, Splashes, Bolts, Rainbow, SkyVeil } from '../world/weather.js';
-import { planWeather, weatherAt, weatherNotes, planAzan, monthOf, dayOfMonth } from '../world/climate.js';
+import { planWeather, shiftWeather, weatherAt, weatherNotes, planAzan, monthOf, dayOfMonth } from '../world/climate.js';
 import { AzanCalls } from '../world/azan.js';
 import { Ropes } from '../world/ropes.js';
 import { buildGhat } from '../world/ghat.js';
@@ -134,7 +134,7 @@ export class Game {
     this.wake = new Wake(scene, this.quality === 'low' ? 700 : 1400);
     this.smoke = new Smoke(scene, this.quality === 'low' ? 160 : 360);
     this.spray = new Spray(scene, this.quality === 'low' ? 120 : 300);
-    this.rain = new Rain(scene, this.quality === 'low' ? 1200 : 2600);
+    this.rain = new Rain(scene, this.quality === 'low' ? 2200 : 5200);
     this.splashes = new Splashes(scene, this.quality === 'low' ? 400 : 900);
     this.bolts = new Bolts(scene);
     this.rainbow = new Rainbow(scene);
@@ -469,6 +469,8 @@ export class Game {
     const R = this.R, p = this.player, spec = p.spec;
     this.state = 'voyage';
     R.departMin = R.mins;
+    // the weather on the river is timed from when she actually casts off, early or late
+    shiftWeather(R.wxPlan, R.mins - R.sched);
     R.boarded = Math.floor(R.boarded);
     R.lf = R.boarded / spec.capacity;
     p.setLoad(R.lf);
