@@ -277,7 +277,9 @@ function powerline(def, river, s) {
         const k = i / 40;
         pts.push(new THREE.Vector3(x0 + (x1 - x0) * k, t.y - 1 - 38 * Math.sin(Math.PI * k), z));
       }
-      g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), cm));
+      const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), cm);
+      ln.layers.set(1);   // not mirrored in the water, where the thin line broke up into dark dashes
+      g.add(ln);
     }
   }
   return g;
