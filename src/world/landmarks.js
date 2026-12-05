@@ -267,7 +267,8 @@ function powerline(def, river, s) {
   }
   function k2(a, b, y) { return y > H * 0.9 ? b : a; }
   // cables between matching arm tips
-  const cm = new THREE.LineBasicMaterial({ color: '#2b2b2b' });
+  // thin and a little see-through, so the 1-pixel lines do not break up into dashes against the sky
+  const cm = new THREE.LineBasicMaterial({ color: '#3a3a3a', transparent: true, opacity: 0.5 });
   for (const t of tips.filter((t) => t.sd < 0)) {
     for (const z of [-t.w + 1, t.w - 1]) {
       const pts = [];

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildBulkhead, buildNouka, buildTrawler } from './smallcraft.js';
+import { buildBulkhead, buildNouka, buildTrawler, buildCoaster, buildDredger } from './smallcraft.js';
 import { rng } from '../world/river.js';
 import { mergeStatic } from '../world/merge.js';
 import { pontoonPush } from './solids.js';
@@ -17,7 +17,8 @@ export class Traffic {
 
   make(kind, opts = {}) {
     const seed = this.seed++;
-    const m = kind === 'bulk' ? buildBulkhead(52 + this.r() * 20, seed) : kind === 'trawler' ? buildTrawler(seed)
+    const m = opts.type === 'coaster' ? buildCoaster(seed) : opts.type === 'dredger' ? buildDredger(seed)
+      : kind === 'bulk' ? buildBulkhead(52 + this.r() * 20, seed) : kind === 'trawler' ? buildTrawler(seed)
       : opts.ferry ? buildNouka(seed, { roof: false, pax: 2 + Math.floor(this.r() * 5) })
       : opts.fisher ? buildNouka(seed, { roof: false, net: true }) : buildNouka(seed);
     m.traverse((o) => { if (o.isMesh) { o.castShadow = this.shadows; o.receiveShadow = this.shadows; } });
@@ -34,7 +35,7 @@ export class Traffic {
       v: opts.v ?? (kind === 'bulk' ? 3.5 + r() * 3 : kind === 'trawler' ? 6 + r() * 3 : 1 + r() * 1.5),
       off: opts.off ?? (r() - 0.5) * (half * 1.4),
       cross: opts.ferry ? (r() < 0.5 ? -1 : 1) : opts.fisher ? 0 : kind === 'boat' && r() < 0.4 ? (r() < 0.5 ? -1 : 1) : 0,
-      ferry: !!opts.ferry, fisher: !!opts.fisher,
+      ferry: !!opts.ferry, fisher: !!opts.fisher, type: opts.type, moored: !!opts.moored,
       horned: false, headOn: !!opts.headOn, hitCD: 0, phase: r() * 6, washT: 0
     };
     // never start on (or right next to) a sandbank
@@ -63,6 +64,52 @@ export class Traffic {
     for (let i = 0; i < boat; i++) this.spawn(this.r() < 0.3 ? 'trawler' : 'boat', fromS + this.r() * (toS - fromS));
   }
 
+  // the big river's own traffic, kept up ahead of the launch while it is on the Meghna: a couple of cargo
+  // coasters or tankers in the channel, and a dredger or two at work near the banks
+  keepBigRiver(player, dt) {
+    const [m0, m1] = this.bigRiver();
+    if (m1 <= m0 || player.s < m0 - 2200 || player.s > m1) return;
+    this.coasterT = (this.coasterT ?? 0) - dt;
+    this.dredgerT = (this.dredgerT ?? 0) - dt;
+    const ns = player.s + 1700 + this.r() * 400;
+    let nc = 0, nd = 0, close = false;
+    for (const v of this.list) {
+      if (v.type === 'coaster') nc++; else if (v.type === 'dredger') nd++;
+      if (v.type && Math.abs(v.s - ns) < 400) close = true;
+    }
+    if (close) return;
+    if (nc < 2 && this.coasterT <= 0 && ns > m0 && ns < m1 - 200) { this.spawnCoaster(ns); this.coasterT = 20 + this.r() * 25; }
+    else if (nd < 2 && this.dredgerT <= 0 && ns > m0 + 250 && ns < m1 - 400) { this.spawnDredger(ns); this.dredgerT = 35 + this.r() * 40; }
+  }
+
+  // where the wide river (the Meghna) runs on this leg, in metres
+  bigRiver() {
+    const L = this.river.L, z = this.leg.zones;
+    let a = 0, b = 0;
+    for (let i = 0; i < z.length; i++) {
+      if (z[i][1] !== 'z_meg') continue;
+      a = i ? z[i - 1][0] : 0;
+      while (i + 1 < z.length && z[i + 1][1] === 'z_meg') i++;   // a voyage lists the Meghna once per leg
+      b = Math.min(1, z[i][0]);
+      break;
+    }
+    return [a * L, b * L];
+  }
+
+  // a cargo coaster or oil tanker, going up or down the main channel at a steady 8 to 11 knots
+  spawnCoaster(s) {
+    const half = this.river.width(s) / 2;
+    return this.spawn('bulk', s, { type: 'coaster', v: 4 + this.r() * 1.8, off: (this.r() - 0.5) * half * 0.9 });
+  }
+
+  // a sand dredger at work, moored out of the channel near one bank
+  spawnDredger(s) {
+    const half = this.river.width(s) / 2;
+    if (half < 150) return null;
+    const off = (this.r() < 0.5 ? -1 : 1) * (half - 45 - this.r() * 50);
+    return this.spawn('bulk', s, { type: 'dredger', v: 0, off, moored: true, dir: -1 });
+  }
+
   spawnFisher(s) {
     const half = this.river.width(s) / 2;
     const off = (this.r() < 0.5 ? -1 : 1) * (half - 50 - this.r() * 60);
@@ -79,6 +126,7 @@ export class Traffic {
   horn(px, ps, heading) {
     let moved = null;
     for (const v of this.list) {
+      if (v.moored) continue;
       const ds = v.s - ps;
       if (ds < -20 || ds > 420) continue;
       const vx = this.river.center(v.s) + v.off;
@@ -99,7 +147,8 @@ export class Traffic {
   place(v, t) {
     const river = this.river;
     const x = river.center(v.s) + v.off;
-    const h = river.dir(v.s) + (v.dir < 0 ? Math.PI : 0) + (v.cross ? v.cross * 1.2 : 0) + (v.yaw || 0);
+    const h = river.dir(v.s) + (v.dir < 0 ? Math.PI : 0) + (v.cross ? v.cross * 1.2 : 0) + (v.yaw || 0)
+      + (v.moored ? Math.sin(t * 0.05 + v.phase) * 0.06 : 0);
     v.x = x;
     v.heading = h;
     v.mesh.position.set(x, Math.sin(t * 1.3 + v.phase) * 0.08, -v.s);
@@ -119,6 +168,11 @@ export class Traffic {
     }
     for (const v of this.list) {
       v.hitCD = Math.max(0, v.hitCD - dt);
+      if (v.moored) {
+        v.latV = 0; v.targetOff = v.off;
+        if (v.s < player.s - 700 || v.s > player.s + 2200) v.dead = true;
+        continue;
+      }
       if (v.reactT > 0) { v.reactT -= dt; if (v.reactT <= 0 && v.pendingOff !== undefined) { v.targetOff = v.pendingOff; v.pendingOff = undefined; } }
       v.rock = Math.max(0, (v.rock || 0) - dt * 0.15);
       if (v.cross) {
@@ -164,7 +218,7 @@ export class Traffic {
       }
       let easeT = 1;
       v.giving = false;
-      if (lo < hi && !(v.headOn && !v.horned) && !waved) {
+      if (lo < hi && !(v.headOn && !v.horned) && !waved && !v.moored) {
         const m = v.beam / 2 + 10;
         if (v.targetOff > lo - m && v.targetOff < hi + m) {
           const a = lo - m, b = hi + m;
@@ -206,6 +260,7 @@ export class Traffic {
       const ns = player.s + 900 + this.r() * 1200;
       if (ns > L * 0.55 && ns < L - 400) this.spawnFisher(ns);
     }
+    this.keepBigRiver(player, dt);
     this.separate();
     for (const v of this.list) this.place(v, t);
     for (const v of this.list.slice()) {
@@ -215,6 +270,7 @@ export class Traffic {
       if (v.ferry) continue;   // the ferries stay at Sadarghat
       const ns = player.s + 1200 + this.r() * 900;
       if (v.fisher) { if (ns > river.L * 0.5 && ns < river.L - 400) this.spawnFisher(ns); continue; }
+      if (v.type) continue;   // replaced by keepBigRiver
       if (player.s < river.L - 500) this.spawn(kind, ns);
     }
   }

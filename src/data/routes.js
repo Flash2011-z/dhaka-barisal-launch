@@ -41,6 +41,9 @@ export const LEGS = {
     bends: [[170, 3400, 0], [80, 1900, 1.7], [22, 900, 0.6]],   // [amplitude, wavelength, phase]
     zones: [[0.361, 'z_bur'], [0.576, 'z_dhal', 'w_dhal'], [1.01, 'z_meg', 'w_meghna']],   // [until, name, message on entering]
     waves: [[0, 0.15], [0.55, 0.3], [0.64, 0.8], [1, 1]],     // how rough the water is along the leg
+    // water colour along the leg: the near-black, polluted Buriganga, the greener Dhaleshwari, then the
+    // wide, silt-laden Meghna, the colour of milky tea
+    water: { at: [0, 0.3, 0.55, 0.66, 1], deep: ['#25282a', '#2c322e', '#3b3c31', '#5a4c38', '#5f513b'], shallow: ['#3d443f', '#4b5447', '#676550', '#8b7757', '#917d5c'] },
     chars: [
       { at: 0.5, side: -0.42, len: 260, wid: 70 },
       { at: 0.74, side: 0.36, len: 340, wid: 90 },
@@ -140,7 +143,7 @@ export const LEGS = {
     waves: [[0, 0.7], [0.12, 1], [0.48, 1], [0.6, 0.45], [0.8, 0.25], [1, 0.15]],
     current: [[0, 0.95], [0.5, 0.95], [0.62, 0.55], [1, 0.4]],   // m/s down the middle; slack near the banks
     // water colour from start to end: silty brown Meghna to the darker Kirtankhola
-    water: { deep: ['#4d4535', '#33382c'], shallow: ['#7d6f52', '#55583f'] },
+    water: { at: [0, 0.5, 0.8, 1], deep: ['#5c4e39', '#544835', '#3e3d31', '#38392e'], shallow: ['#8e7a5a', '#837253', '#62624a', '#5a5b45'] },
     chars: [
       { at: 0.22, side: 0.38, len: 380, wid: 100 },
       { at: 0.4, side: -0.35, len: 300, wid: 80 },
@@ -238,7 +241,8 @@ export function joinLegs(id, parts, over = {}) {
       if (!dup) out.landmarks.push({ ...lm, at: at(lm.at) });
     }
     const w = l.water || DEFAULT_WATER;
-    out.water.at.push(lo + 1e-4, hi);
+    if (w.at) out.water.at.push(...w.at.map((u, j) => at(u) + (j ? 0 : 1e-4)));
+    else out.water.at.push(lo + 1e-4, hi);
     out.water.deep.push(...w.deep);
     out.water.shallow.push(...w.shallow);
     // the scenery that belongs to a stretch of river: brick kilns south of Dhaka, cut banks on the Meghna

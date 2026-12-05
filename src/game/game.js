@@ -116,7 +116,7 @@ export class Game {
     this.sky.moon.scale.setScalar(k);
     this.camera.far = this.viewFar + 400;
     this.camera.updateProjectionMatrix();
-    this.water = buildWater(this.quality);
+    this.water = buildWater(this.quality, Math.min(this.quality === 'low' ? 2 : 8, this.renderer.capabilities.getMaxAnisotropy()));
     scene.add(this.water);
     this.wake = new Wake(scene, this.quality === 'low' ? 700 : 1400);
     this.smoke = new Smoke(scene, this.quality === 'low' ? 160 : 360);
@@ -378,6 +378,7 @@ export class Game {
     this.setupRun();
     this.renderMenu();
     Sound.set({ engine: 0.1, water: 0.3, crowd: 0.4, rpm: 0.1 });
+    Sound.near({});
   }
 
   renderMenu() {
@@ -440,6 +441,43 @@ export class Game {
     if (this.player.throttle !== was) Sound.bell({ '-1': 4, 0: 1, 1: 1, 2: 2, 3: 3 }[this.player.throttle]);
   }
 
+  // the sounds of the other vessels: the nearest trawler's engine hammering past, the throb of a big
+  // vessel's diesel, the water rushing along the hull, and now and then a horn somewhere on the river
+  riverSounds(dt) {
+    const p = this.player, cam = this.camera, R = this.R;
+    const right = this.tmpR || (this.tmpR = new THREE.Vector3());
+    right.setFromMatrixColumn(cam.matrixWorld, 0);
+    const pan = (x, z) => { const dx = x - cam.position.x, dz = z - cam.position.z, d = Math.hypot(dx, dz) || 1; return (dx * right.x + dz * right.z) / d; };
+    let tr = null, td = 200, big = null, bd = 350;
+    for (const v of this.traffic.list) {
+      if (v.kind === 'boat') continue;
+      const d = Math.hypot(v.x - cam.position.x, -v.s - cam.position.z);
+      if (v.kind === 'trawler' && d < td) { td = d; tr = v; }
+      if (v.kind === 'bulk' && !v.moored && d < bd) { bd = d; big = v; }
+    }
+    const fall = (d, r) => Math.pow(Math.max(0, 1 - d / r), 2);
+    Sound.near({
+      thump: tr ? fall(td, 200) : 0, thumpPan: tr ? pan(tr.x, -tr.s) : 0, beat: tr ? 7.5 + (tr.phase % 1) * 2.5 : 8.5,
+      rumble: big ? fall(bd, 350) : 0, rumblePan: big ? pan(big.x, -big.s) : 0,
+      wash: Math.min(1, Math.pow(Math.abs(p.v) / 14, 2)) * (this.camMode === 'bridge' ? 0.6 : 1)
+    });
+    // a horn from somewhere on the river every half minute or so: a bulkhead warning a nouka, a launch
+    // far off answering another
+    R.farHornT = (R.farHornT ?? 12 + Math.random() * 15) - dt;
+    if (R.farHornT <= 0) {
+      R.farHornT = 20 + Math.random() * 35;
+      const cands = this.traffic.list.filter((v) => v.kind !== 'boat' && !v.moored && Math.abs(v.s - p.s) < 1500);
+      const v = cands[Math.floor(Math.random() * cands.length)];
+      if (v) Sound.otherHorn(clamp(Math.abs(v.s - p.s) / 1500, 0.1, 1), pan(v.x, -v.s), v.type === 'coaster', Math.random() < 0.4);
+    }
+    // a vessel that was horned out of the way answers with a short toot
+    if (R.answer && (R.answer.t -= dt) <= 0) {
+      const v = R.answer.v;
+      R.answer = null;
+      if (this.traffic.list.includes(v)) Sound.otherHorn(clamp(Math.abs(v.s - p.s) / 900, 0, 0.8), pan(v.x, -v.s), v.type === 'coaster');
+    }
+  }
+
   horn() {
     if (this.state !== 'voyage' || this.paused) return;
     if (this.hornCD > 0) return;
@@ -448,6 +486,11 @@ export class Game {
     const p = this.player;
     const rel = p.heading - this.river.dir(p.s);
     const moved = this.traffic.horn(p.x, p.s, rel);
+    // the nearest bulkhead or trawler that was asked to move sometimes answers
+    if (!this.R.answer && Math.random() < 0.6) {
+      const ans = this.traffic.list.filter((v) => v.horned && v.kind !== 'boat' && v.s > p.s).sort((a, b) => a.s - b.s)[0];
+      if (ans) this.R.answer = { v: ans, t: 1.4 + Math.random() * 1.2 };
+    }
     if (moved) this.hud.toast(t('w_bulkMove'), 'good', 3, 3);
     else this.hud.toast(t('w_hornFree'), '', 1.6, 0);
   }
@@ -455,7 +498,7 @@ export class Game {
   setPaused(on) {
     this.paused = on && (this.state === 'voyage' || this.state === 'ghat');
     show('pause', this.paused);
-    if (this.paused) Sound.set({});
+    if (this.paused) { Sound.set({}); Sound.near({}); }
   }
 
   // ---------------- per-frame ----------------
@@ -720,9 +763,27 @@ export class Game {
     const r = this.rival;
     const ds = r.s - p.s, dx = r.x - p.x;
     if (Math.abs(ds) < p.len && Math.abs(dx) < 50 && Math.abs(r.v) > 5) rollForce += -Math.sign(dx) * 0.05 * (1 - Math.abs(dx) / 50);
+    // the wake of a big vessel that has gone by: a short train of waves that rocks and pitches her as it
+    // arrives (strongest just astern of the vessel and close to it), then dies away
+    let wakePitch = 0;
+    if (p === this.player && this.traffic) {
+      for (const v of this.traffic.list) {
+        if (v.kind === 'boat' || v.moored) continue;
+        const sp = v.v * (v.ease ?? 1) * (v.cross ? 0.15 : 1);
+        if (sp < 2.5) continue;
+        const behind = (p.s - v.s) * v.dir, dx = p.x - v.x;
+        if (behind < -v.len * 0.3 || behind > 260 || Math.abs(dx) > 90) continue;
+        // the wake arms spread at about 20 degrees either side of the track
+        const arm = Math.abs(Math.abs(dx) - Math.max(0, behind) * 0.36);
+        const k = Math.max(0, 1 - arm / 30) * Math.max(0, 1 - behind / 260) * Math.min(1, sp / 6) * (v.type === 'coaster' ? 1.4 : 1);
+        if (k <= 0) continue;
+        rollForce += -Math.sign(dx || 1) * 0.045 * k * Math.sin(tt * 2.4 + v.phase);
+        wakePitch += 0.012 * k * Math.sin(tt * 2.1 + v.phase);
+      }
+    }
     // the current carries her downstream; the wind pushes her high sides sideways (most when she is slow)
     const c = river.current(p.s, p.x), d = river.dir(p.s);
-    const env = { rollForce, pitch: w * 0.02 * Math.sin(tt * 1.1), drag: this.drag || 0, currentX: Math.sin(d) * c, currentZ: -Math.cos(d) * c };
+    const env = { rollForce, pitch: w * 0.02 * Math.sin(tt * 1.1) + wakePitch, drag: this.drag || 0, currentX: Math.sin(d) * c, currentZ: -Math.cos(d) * c };
     if (this.R) {
       const cross = this.R.windX * Math.cos(p.heading) + this.R.windZ * Math.sin(p.heading);
       env.pushSide = cross * 0.045 / (1 + Math.abs(p.v) / 6);
@@ -865,6 +926,7 @@ export class Game {
       windRel: Math.atan2(R.windX, -R.windZ) - p.heading, windKmh: Math.hypot(R.windX, R.windZ) * 3.6
     });
     Sound.set({ engine: 0.45 + Math.abs(p.throttle) * 0.15, rpm: Math.abs(p.throttle) / 3, water: 0.35 + Math.abs(p.v) / 30, crowd: 0.08 + (frac > 0.6 ? 0.5 : 0) + R.storm * 0.3, wind: river.waves(p.s) * 0.6 + R.storm * 0.6, rain: clamp((R.storm - 0.25) / 0.6, 0, 1) });
+    this.riverSounds(dt);
   }
 
   updateDocking(dt) {
@@ -1120,6 +1182,7 @@ export class Game {
     Sound.horn(true);
     Sound.ding();
     Sound.set({ engine: 0.1, rpm: 0, water: 0.3, crowd: 0.8 });
+    Sound.near({});
 
     const beatRival = !R.rivalFirst;
     const late = R.mins - R.due;
@@ -1360,6 +1423,14 @@ export class Game {
     u.uTime.value += dt;
     const w = river.waves(p.s);
     u.uWave.value = 0.3 + w * 0.9;
+    // the flow at the camera, for the lines of scum drifting down the river
+    {
+      const cs = clamp(-cam.position.z, 0, river.L), d = river.dir(cs);
+      u.uFlow.value.set(Math.sin(d), -Math.cos(d));
+      u.uDrift.value += dt * river.current(cs, river.center(cs)) * 1.6;
+      if (river.floatU) { river.floatU.uT.value = u.uTime.value; river.floatU.uFlow.value.copy(u.uFlow.value); }
+      river.updateShore(u.uTime.value, n);
+    }
     const k = clamp(p.s / river.L, 0, 1);
     // the Buriganga is dark and grey-green; the Meghna is wide and silty brown (each leg can set its own)
     // a long voyage lists a colour at each point along it (water.at), changing river by river

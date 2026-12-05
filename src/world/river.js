@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rng } from '../core/rng.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { groundTex, frondTex, hyacinthTex, treeLineTex, cityLineTex } from './textures.js';
+import { groundTex, frondTex, hyacinthTex, treeLineTex, cityLineTex, shoreFoamTex } from './textures.js';
 import { buildTowns } from './city.js';
 import { mergeStatic } from './merge.js';
 import { Plumes } from './smoke.js';
@@ -125,6 +125,7 @@ export class River {
     this.group = group;
     this.quality = quality;
     group.add(this.buildBank(1), this.buildBank(-1));
+    group.add(this.buildShore(1), this.buildShore(-1));
     for (const c of this.chars) group.add(this.buildChar(c));
     this.buildScenery(group, quality, avoid);
     this.buildHorizon(group, quality);
@@ -153,8 +154,8 @@ export class River {
     const sMin = -900, sMax = this.L + 900, step = 12;
     // distance from the water's edge, height, colour (rural) and colour (town)
     const prof = [
-      [-16, -2.8, '#2f3329', '#2f3329'], [-3, -0.6, '#4a4334', '#55524a'], [0, -0.25, '#5e5139', '#77746a'],
-      [3, 0.25, '#6e5f43', '#8a877c'], [7, 0.7, '#7a6c4a', '#7d786c'], [11, 1.1, '#6c7a3c', '#6f6656'],
+      [-16, -2.8, '#2f3329', '#2f3329'], [-3, -0.6, '#4a4334', '#55524a'], [0, -0.25, '#4a4030', '#77746a'],
+      [3, 0.25, '#6b5c41', '#8a877c'], [7, 0.7, '#7f6f50', '#7d786c'], [11, 1.1, '#77764a', '#6f6656'],
       [16, 1.4, '#5f7b34', '#6a6152'], [30, 1.7, '#58782f', '#66604f'], [45, 1.9, '#5b7d32', '#6a6150'],
       [90, 2.1, '#56772f', '#5f6a3a'], [160, 2.4, '#517131', '#56702f'], [300, 2.8, '#5a7a36', '#5a7a36'],
       [600, 3.5, '#5f7740', '#5f7740'], [1800, 12, '#6a7a58', '#6a7a58']
@@ -202,6 +203,48 @@ export class River {
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, map: groundTex(), roughness: 1 }));
     m.receiveShadow = true;
     return m;
+  }
+
+  // The water lapping at the bank: a thin band of dirty foam along the waterline that washes in and out.
+  // One long strip per bank; the game slides its texture (see updateShore), so it costs nothing per vertex.
+  buildShore(side) {
+    const pos = [], uv = [], idx = [];
+    let along = 0, prev = null;
+    for (let s = -900; s <= this.L + 900; s += 12) {
+      const w = this.width(s) / 2, cx = this.center(s);
+      // the bank meets the water about 1.5 m from its edge (see buildBank); the band reaches 4 m out
+      const wob = Math.sin(s * 0.013 + side) * 2 + Math.sin(s * 0.051);
+      const xIn = cx + side * (w + 2.4 + wob), xOut = cx + side * (w - 3.2 + wob);
+      if (prev) along += Math.hypot(xIn - prev, 12);
+      prev = xIn;
+      pos.push(xIn, 0.06, -s, xOut, 0.06, -s);
+      uv.push(along / 22, 1, along / 22, 0);   // the top of the foam image (its waterline edge) on the bank side
+    }
+    for (let i = 0; i < pos.length / 6 - 1; i++) {
+      const a = i * 2;
+      if (side > 0) idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); else idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    if (!this.shoreMat) {
+      const map = shoreFoamTex().clone();
+      map.needsUpdate = true;
+      this.shoreMat = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true, opacity: 0.7 });
+    }
+    const m = new THREE.Mesh(g, this.shoreMat);
+    m.layers.set(1);
+    m.renderOrder = 1;
+    return m;
+  }
+
+  // wash the shore foam in and out (t: seconds), dimmer at night
+  updateShore(t, night) {
+    const M = this.shoreMat;
+    if (!M) return;
+    M.map.offset.set(t * 0.01, Math.sin(t * 0.9) * 0.08 + Math.sin(t * 0.37) * 0.05);
+    M.opacity = 0.7 * (1 - night * 0.75);
   }
 
   // The horizon: rows of distant trees across the fields (and the skyline of the city behind Dhaka's
@@ -668,6 +711,21 @@ export class River {
     // floating water hyacinth near the banks, and bamboo fishing stakes
     const hy = mk(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: hyacinthTex(), alphaTest: 0.4, roughness: 0.9 }), Math.floor((low ? 160 : 380) * lenK));
     hy.layer = 1; hy.receive = false;
+    // the hyacinth drifts down the river on the current: each raft slides along the flow for a stretch,
+    // shrinking away at the end of it and growing back further up (the shader moves them; nothing per frame in JS)
+    this.floatU = { uT: { value: 0 }, uFlow: { value: new THREE.Vector2(0, -1) } };
+    hy.mat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, this.floatU);
+      sh.vertexShader = 'uniform float uT; uniform vec2 uFlow;\n' + sh.vertexShader.replace('#include <project_vertex>', `
+        vec3 ip = instanceMatrix[3].xyz;
+        float ph = fract(uT * 0.006 + fract(dot(ip.xz, vec2(0.0131, 0.0173))));
+        float grow = smoothstep(0.0, 0.12, ph) * smoothstep(1.0, 0.88, ph);
+        vec4 wpos = instanceMatrix * vec4(transformed * vec3(grow, 1.0, grow), 1.0);
+        wpos.xz += uFlow * (ph - 0.5) * 70.0;
+        wpos.y += sin(uT * 1.3 + ip.x * 0.3) * 0.04;
+        vec4 mvPosition = modelViewMatrix * wpos;
+        gl_Position = projectionMatrix * mvPosition;`);
+    };
     const stakes = mk(new THREE.CylinderGeometry(0.07, 0.09, 1, 4).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: '#8a7350', roughness: 1 }), Math.floor((low ? 200 : 500) * lenK));
     for (let i = 0; i < hy.cap; i++) {
       const s = -300 + r() * (this.L + 400), side = r() < 0.5 ? -1 : 1;
