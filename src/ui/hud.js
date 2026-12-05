@@ -84,7 +84,9 @@ export class HUD {
   }
 
   river(d) {
-    const here = d.place ? (getLang() === 'bn' ? d.place.bn : d.place.en) + ' · ' : '';
+    const pl = d.place ? (getLang() === 'bn' ? d.place.bn : d.place.en) : '';
+    // a place named after its river (Kirtankhola on the Kirtankhola) is named once
+    const here = pl && pl !== t(d.zone) ? pl + ' · ' : '';
     setText('place', `${here}${t(d.zone)} · ${t('hud_next', { place: t(d.toName), d: num(d.km) })}`);
     setText('clock', `${clock(d.mins)} · ${t('hud_due', { t: clock(d.due) })}`);
     $('clock').classList.toggle('late', d.mins > d.due);

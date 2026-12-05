@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { save, persist } from '../core/save.js';
 import { t, setLang, getLang, launchName, num, money } from '../core/i18n.js';
 import { Sound } from '../core/audio.js';
+import { Speech } from '../core/speech.js';
+import { announceText } from '../data/announce.js';
 import { Input } from '../core/input.js';
 import { LAUNCHES, launchById, fleetOf, mooredPicker } from '../data/launches.js';
 import { ROUTES, LEGS, RIVER_MIN_PER_SEC, GHAT_MIN_PER_SEC } from '../data/routes.js';
@@ -101,6 +103,7 @@ export class Game {
 
     setLang(save.lang);
     Sound.setMuted(save.mute);
+    Speech.setMuted(save.mute);
     this.buildWorld();
     this.wire();
     this.resize();
@@ -429,6 +432,7 @@ export class Game {
   // ---------------- state changes ----------------
   toMenu() {
     this.state = 'menu';
+    clearTimeout(this.paTimer); Speech.stop();
     this.setPaused(false);
     this.input.enabled = false;
     show('hud', false); show('ghatUI', false); show('results', false); show('sunk', false);
@@ -563,6 +567,7 @@ export class Game {
 
   setPaused(on) {
     this.paused = on && (this.state === 'voyage' || this.state === 'ghat');
+    Speech.pause(this.paused);
     show('pause', this.paused);
     if (this.paused) { Sound.set({}); Sound.near({}); for (const a of this.azan?.voices || []) a.v.set(0, 0, 1); }
   }
@@ -773,39 +778,49 @@ export class Game {
     }, 1800 + i * 1500 + Math.random() * 900));
   }
 
-  // the supervisor's announcements over the launch's loudspeaker
-  // (it waits while a more urgent message is on screen, so it is not lost under it)
-  announce(key, vars, pri = 1) {
+  // the supervisor's announcements over the launch's loudspeaker: a chime, then the announcement spoken in
+  // Bangla by the device's Bangla voice (core/speech.js), with the words on screen in the game's language.
+  // It waits while a more urgent message is on screen, so it is not lost under it.
+  // vars(lang) gives the names to fill in, in that language.
+  // file: the name of a recording to play instead, if there is one (public/audio/pa/<file>.mp3)
+  announce(key, vars = () => ({}), pri = 1, file = key) {
     if (this.hud.toastT > 0 && pri < this.hud.toastPri) return false;
     Sound.pa();
-    this.hud.toast(t(key, vars), '', 6.5, pri);
+    const spoken = announceText(key, 'bn', vars('bn'));
+    clearTimeout(this.paTimer);
+    this.paTimer = setTimeout(() => { if (!this.paused && (this.state === 'voyage' || this.state === 'results')) Speech.sayOr(file, spoken); }, 1500);
+    const shown = announceText(key, getLang(), vars(getLang()), true);
+    this.hud.toast('📢 ' + shown, '', clamp(shown.length / 12, 5, 8), pri);
     return true;
   }
 
-  placeName(g) {
-    if (getLang() === 'bn') return g.bn;
+  // a place as a file name: 'ILISHA, BHOLA' -> 'ilisha-bhola'
+  slug(g) { return g.en.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, ''); }
+
+  placeName(g, lang = getLang()) {
+    if (lang === 'bn') return g.bn;
     return g.en.toLowerCase().replace(/(^|[\s,(])\S/g, (c) => c.toUpperCase());
   }
 
   updateAnnouncements(dt) {
     const R = this.R, p = this.player;
     if (this.undock || R.docked) return;
-    const to = this.placeName(this.leg.dest);
+    const to = (l) => ({ to: this.placeName(this.leg.dest, l), launch: (l === 'bn' ? p.spec.bn : p.spec.name).replace(/[.-]/g, ' ') });
     R.paCD = Math.max(0, (R.paCD || 0) - dt);
-    // once she is under way: where she is bound, mind your bags and your children
-    if (R.paT > 0 && (R.paT -= dt) <= 0 && !this.announce('pa_depart', { to })) R.paT = 1;
+    // once she is under way: welcome aboard, where she is bound, mind your bags and your children
+    if (R.paT > 0 && (R.paT -= dt) <= 0 && !this.announce('depart', to, 1, 'depart-' + this.slug(this.leg.dest))) R.paT = 1;
     // a seller comes round with tea a little later
     if (!R.teaSaid && R.departMin !== undefined && R.mins - R.departMin > 25) { R.teaSaid = true; this.hud.toast(t('pa_tea'), '', 4, 0); }
-    if (!R.paNight && this.sky.night > 0.6 && R.mins - (R.departMin ?? R.mins) > 15 && R.paCD <= 0 && this.announce('pa_night')) { R.paNight = true; R.paCD = 20; }
+    if (!R.paNight && this.sky.night > 0.6 && R.mins - (R.departMin ?? R.mins) > 15 && R.paCD <= 0 && this.announce('night')) { R.paNight = true; R.paCD = 25; }
     // passing a ghat where this launch does not stop
     for (const st of this.stopGhats) {
       if (st.said || st.s - p.s > 700 || st.s - p.s < 0 || R.paCD > 0) continue;
-      if (this.announce('pa_pass', { name: this.placeName(st.def) })) { st.said = true; R.paCD = 20; }
+      if (this.announce('pass', (l) => ({ name: this.placeName(st.def, l) }), 1, 'pass-' + this.slug(st.def))) { st.said = true; R.paCD = 25; }
     }
     // coming in: get your things together
-    if (!R.paArrive && this.dockBerth.s - p.s < 1600 && this.announce('pa_arrive', { to }, 2)) { R.paArrive = true; R.paCD = 15; }
+    if (!R.paArrive && this.dockBerth.s - p.s < 1600 && this.announce('arrive', to, 2, 'arrive-' + this.slug(this.leg.dest))) { R.paArrive = true; R.paCD = 20; }
     // rolling hard with a crowd on board
-    if (R.lf > 0.9 && Math.abs(p.roll) / p.capsizeAngle() > 0.5 && R.paCD <= 0 && !(R.paRollCD > 0) && this.announce('pa_roll', null, 3)) { R.paRollCD = 45; R.paCD = 8; }
+    if (R.lf > 0.9 && Math.abs(p.roll) / p.capsizeAngle() > 0.5 && R.paCD <= 0 && !(R.paRollCD > 0) && this.announce('roll', undefined, 3)) { R.paRollCD = 45; R.paCD = 8; }
     R.paRollCD = Math.max(0, (R.paRollCD || 0) - dt);
   }
 
@@ -1353,6 +1368,7 @@ export class Game {
 
   startSinking(cause) {
     this.state = 'sinking';
+    clearTimeout(this.paTimer); Speech.stop();
     this.R.sinkCause = cause;
     this.input.enabled = false;
     this.R.sinkT = 0;
@@ -1401,6 +1417,13 @@ export class Game {
       porters: this.quality === 'low' ? 5 : 9, people: clamp(Math.round(R.boarded / 25), 8, this.quality === 'low' ? 22 : 36), deckY: 2.35 + 0.2 - 0.6 * R.lf
     });
     this.ghatHorns(this.mooredSrc, this.dockBerth.s);
+    // "we have arrived": spoken once the ropes are fast
+    clearTimeout(this.paTimer);
+    this.paTimer = setTimeout(() => {
+      if (this.state !== 'results') return;
+      Sound.pa();
+      setTimeout(() => this.state === 'results' && Speech.sayOr('arrived-' + this.slug(this.leg.dest), announceText('arrived', 'bn', { to: this.leg.dest.bn })), 1500);
+    }, 2500);
     Sound.near({});
 
     const beatRival = !R.rivalFirst;
@@ -1438,6 +1461,7 @@ export class Game {
   }
 
   again() {
+    clearTimeout(this.paTimer); Speech.stop();
     this.hud.clearMessages();
     this.setupRun();
     this.startGhat();
@@ -1815,7 +1839,7 @@ export class Game {
     $('sQual').onclick = () => { save.quality = { low: 'medium', medium: 'high', high: 'low' }[this.quality]; persist(); location.reload(); };
     const toggleAuto = () => { save.autoQ = save.autoQ === false; persist(); this.renderMenu(); };
     const toggleFps = () => { save.fps = !save.fps; persist(); this.renderMenu(); };
-    const toggleSnd = () => { save.mute = !save.mute; Sound.setMuted(save.mute); persist(); this.renderMenu(); };
+    const toggleSnd = () => { save.mute = !save.mute; Sound.setMuted(save.mute); Speech.setMuted(save.mute); persist(); this.renderMenu(); };
     $('sAutoQ').onclick = toggleAuto; $('pzAuto').onclick = toggleAuto;
     $('pzFps').onclick = toggleFps; $('pzSnd').onclick = toggleSnd;
     $('sFps').onclick = toggleFps;
