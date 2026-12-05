@@ -37,12 +37,12 @@ export class Rain {
           // the streak: 0.9 m long, along the fall direction
           vec3 dir = normalize(vec3(uWind.x, -fall, uWind.y));
           p -= dir * aEnd * uLen;
-          vA = (aSeed < uAmt ? 1.0 : 0.0) * (0.35 + aEnd * 0.4);
+          vA = (aSeed < uAmt ? 1.0 : 0.0) * (0.4 + aEnd * 0.45);
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
         }`,
       fragmentShader: `
         uniform vec3 uCol; varying float vA;
-        void main() { if (vA < 0.01) discard; gl_FragColor = vec4(uCol, vA * 0.55); }`
+        void main() { if (vA < 0.01) discard; gl_FragColor = vec4(uCol, vA * 0.8); }`
     });
     this.lines = new THREE.LineSegments(g, this.mat);
     this.lines.frustumCulled = false;
@@ -59,7 +59,7 @@ export class Rain {
     u.uFall.value = hail > 0.3 ? 30 : 12 + amount * 12;
     u.uCam.value.copy(camPos);
     u.uWind.value.set(windX, windZ);
-    u.uCol.value.set(hail > 0.3 ? '#f4f6f8' : night > 0.5 ? '#6a7484' : '#c8d0d8');
+    u.uCol.value.set(hail > 0.3 ? '#f4f6f8' : night > 0.5 ? '#8a94a4' : '#dde3ea');
     this.lines.visible = amount > 0.01;
   }
 }
@@ -279,20 +279,25 @@ export class SkyVeil {
             float az = atan(d.z, d.x);
             float th = mix(0.35, -1.3, pow(uWall, 1.4));
             float sector = smoothstep(th, th + 0.55, ca);
-            float nz = fbm(vec2(az * 5.0, el * 6.0) + vec2(uTime * 0.015, 0.0));
-            float top = mix(0.015, 1.05, uWall) * (0.35 + 0.65 * smoothstep(th, th + 1.2, ca)) + (nz - 0.5) * 0.16 * (0.4 + uWall);
-            float cloud = (1.0 - smoothstep(top - 0.04, top + 0.03, el)) * sector;
+            // a ragged, towering top: big cells along the horizon with smaller billows on them, and a soft
+            // edge that fades over several degrees, so it never reads as a line
+            float cells = fbm(vec2(az * 2.2, 0.0) + vec2(uTime * 0.006, 3.1));
+            float nz = fbm(vec2(az * 6.0, el * 7.0) + vec2(uTime * 0.015, 0.0));
+            float top = mix(0.03, 1.05, uWall) * (0.3 + 0.7 * smoothstep(th, th + 1.2, ca)) * (0.55 + 0.9 * cells) + (nz - 0.5) * 0.22 * (0.4 + uWall);
+            float soft = 0.07 + 0.12 * (1.0 - uWall);
+            float cloud = (1.0 - smoothstep(top - soft, top + soft * 0.6, el + (nz - 0.5) * 0.05)) * sector;
             // the shelf cloud's lighter, layered underside just below the leading edge
-            float shelf = smoothstep(top - 0.16, top - 0.03, el) * (1.0 - smoothstep(top - 0.03, top, el));
-            vec3 dark = uFogCol * mix(0.62, 0.38, uWallDark);
-            vec3 wc = mix(dark, uFogCol * 0.95, shelf * (0.35 + 0.4 * nz));
-            // shafts of rain hanging from the cloud base toward the horizon
-            float shafts = fbm(vec2(az * 26.0, el * 1.5 - uTime * 0.05));
-            float low = 1.0 - smoothstep(0.0, max(0.05, top * 0.45), el);
-            wc = mix(wc, uFogCol * 0.75, low * smoothstep(0.45, 0.75, shafts) * 0.7);
+            float shelf = smoothstep(top - 0.2, top - 0.04, el) * (1.0 - smoothstep(top - 0.04, top + 0.02, el));
+            vec3 dark = uFogCol * mix(0.68, 0.42, uWallDark);
+            vec3 wc = mix(dark, uFogCol * 0.92, shelf * (0.25 + 0.35 * nz));
+            // soft, slanting veils of rain hanging from the cloud base, faint and blurred
+            float shafts = fbm(vec2(az * 9.0 + el * 3.0, el * 0.8 - uTime * 0.03));
+            float low = 1.0 - smoothstep(0.0, max(0.06, top * 0.6), el);
+            wc = mix(wc, uFogCol * 0.8, low * smoothstep(0.4, 0.8, shafts) * 0.3);
             // lightning inside the cloud
             wc += vec3(0.75, 0.8, 1.0) * uFlash * 0.55 * (0.4 + nz);
-            float wa = cloud * mix(0.75, 0.97, uWallDark);
+            // a far-off storm is a haze of cloud, not a solid wall; it darkens as it comes
+            float wa = cloud * mix(0.55, 0.96, uWallDark * smoothstep(0.0, 0.6, uWall));
             col = mix(col, wc, wa);
             a = max(a, wa);
           }
@@ -317,7 +322,7 @@ export class SkyVeil {
     u.uWallDir.value.set(Math.sin(w.wallDir), Math.cos(w.wallDir));
     u.uFlash.value = flash;
     this.mesh.position.copy(camPos);
-    this.mesh.scale.setScalar(far * 0.82);
+    this.mesh.scale.setScalar(far * 0.95);
     this.mesh.visible = w.fog > 0.01 || w.rain > 0.01 || w.wall > 0.005;
   }
 }

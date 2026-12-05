@@ -386,7 +386,7 @@ export const Sound = {
   // ease all ambient sound down (used when the launch sinks)
   fadeAll(sec = 3) {
     if (!ready) return;
-    for (const k in loops) loops[k].g.gain.setTargetAtTime(0, ctx.currentTime, sec / 3);
+    for (const k in loops) loops[k].g?.gain.setTargetAtTime(0, ctx.currentTime, sec / 3);   // (the PA echo has no level of its own)
   },
 
   // which recordings were found and decoded (for testing)
