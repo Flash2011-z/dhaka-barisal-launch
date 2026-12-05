@@ -21,6 +21,7 @@ import { buildGhat } from '../world/ghat.js';
 import { buildLaunch, setRouteBoard } from '../ships/launchBuilder.js';
 import { Boat } from '../ships/physics.js';
 import { Traffic, RivalAI } from '../ships/traffic.js';
+import { pontoonPush } from '../ships/solids.js';
 import { Undock } from '../ships/undock.js';
 import { HUD, show } from '../ui/hud.js';
 
@@ -246,6 +247,7 @@ export class Game {
     }
     this.traffic = new Traffic(scene, river, leg);
     this.traffic.obstacles = this.obstacles;
+    this.traffic.ghats = this.ghats;
     this.traffic.keepClear = [{ s0: this.fromS - 260, s1: this.fromS + 260, side, d: 150 }, { s0: this.toS - 320, s1: this.toS + 200, side: sideB, d: 110 },
       ...this.stopGhats.map((x) => ({ s0: x.s - 300, s1: x.s + 300, side: x.side, d: 130 }))];
     this.traffic.bridges = this.bridges;
@@ -332,6 +334,7 @@ export class Game {
     Object.assign(this.player, { x: pb.x, s: pb.s, heading: pb.h });
     Object.assign(this.rival, { x: rb.x, s: rb.s, heading: rb.h });
     this.ai = new RivalAI(this.rival, river);
+    this.traffic.rivalAI = this.ai;
     this.ai.bridges = this.bridges;
     this.ai.berth = this.berth(this.toGhat, this.toS, river.L + 92, rspec);
     this.dockBerth = this.berth(this.toGhat, this.toS, river.L, spec);
@@ -662,6 +665,9 @@ export class Game {
       const s = -c.z, lat = c.x - river.center(s);
       const pen = Math.abs(lat) + c.r / Math.cos(river.dir(s)) - (river.width(s) / 2 - 3);
       if (pen > 0) { b.x -= Math.sign(lat) * pen; slow = Math.max(slow, 0.6); }
+      // ghat pontoons
+      const ph = pontoonPush(this.ghats, c.x, c.z, c.r);
+      if (ph) { b.x += ph.nx * ph.pen; b.s -= ph.nz * ph.pen; slow = Math.max(slow, 1.2); }
       // piers, jetties and moored launches
       for (const o of this.obstacles) {
         if (Math.abs(o.s - s) > 40) continue;
@@ -907,8 +913,8 @@ export class Game {
     R.groundCD = Math.max(0, R.groundCD - dt);
     const circles = p.circles();
     // banks and pontoons
-    const hitWall = (sgn, rel, pontoon) => {
-      const impact = Math.max(0, sgn * Math.sin(rel) * p.v + Math.abs(p.side) * 0.5);
+    const hitWall = (sgn, rel, pontoon, impactIn) => {
+      const impact = impactIn ?? Math.max(0, sgn * Math.sin(rel) * p.v + Math.abs(p.side) * 0.5);
       if (impact > 1.6 && R.bankCD <= 0) {
         R.bankCD = 2;
         R.hull -= impact * 2.2;
@@ -923,22 +929,23 @@ export class Game {
     };
     const v3 = this.tmpV || (this.tmpV = new THREE.Vector3());
     for (const c of circles) {
-      // pontoons: test in the ghat's own (rotated) space, where the outer edge is a straight line
+      // beside a pontoon the bank behind it is out of reach: only the pontoon itself counts there
       let atPontoon = 0;
       for (const gh of this.ghats) {
-        const side = gh.side;
         v3.set(c.x, 0, c.z);
         gh.g.worldToLocal(v3);
-        if (Math.abs(v3.z) > gh.len / 2 + c.r) continue;
-        atPontoon = side;
-        const ox = gh.g.userData.outerX;
-        const pen = side > 0 ? v3.x + c.r - ox : ox - (v3.x - c.r);
-        if (pen > 0) {
-          const th = -gh.g.rotation.y;
-          p.x -= side * pen * Math.cos(th);
-          p.s += side * pen * Math.sin(th);
-          hitWall(side, p.heading - th, true);
-        }
+        if (Math.abs(v3.z) <= gh.len / 2 + c.r) atPontoon = gh.side;
+      }
+      // pontoons are solid boxes: her side, her bow or her stern can touch the face or either end
+      const ph = pontoonPush(this.ghats, c.x, c.z, c.r);
+      if (ph) {
+        p.x += ph.nx * ph.pen;
+        p.s -= ph.nz * ph.pen;
+        // speed into the pontoon (sliding along its face is only a scrape)
+        const impact = Math.max(0, -(p.fwdX * ph.nx + p.fwdZ * ph.nz) * p.v) + Math.abs(p.side) * 0.5;
+        // which way she is knocked: the push in her own starboard direction
+        const st = ph.nx * Math.cos(p.heading) + ph.nz * Math.sin(p.heading);
+        hitWall(-Math.sign(st) || 1, 0, true, impact);
       }
       // banks
       const s = -c.z;
