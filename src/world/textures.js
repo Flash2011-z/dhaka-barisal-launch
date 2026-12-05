@@ -22,6 +22,25 @@ function finish(c, { repeat = true, srgb = true, aniso = 8 } = {}) {
 const cache = {};
 const once = (k, f) => cache[k] || (cache[k] = f());
 
+// The lap of the water against the bank: a ragged band of dirty foam, densest at the waterline (top
+// of the image) and breaking up toward the river; clear above and below so it can slide in and out.
+export const shoreFoamTex = () => once('shoreFoam', () => {
+  const W = 256, H = 64, c = cv(W, H), x = c.getContext('2d'), r = rng(321);
+  x.clearRect(0, 0, W, H);
+  for (let i = 0; i < 900; i++) {
+    const v = Math.pow(r(), 1.7);                 // 0 at the waterline, 1 out in the river
+    const px = r() * W, py = 10 + v * 40;
+    const rad = 1 + r() * 3.5 * (1 - v * 0.6);
+    const a = (0.25 + r() * 0.4) * (1 - v * 0.85);
+    x.fillStyle = `rgba(236,230,214,${a})`;
+    x.beginPath(); x.ellipse(px, py, rad * (1.5 + r() * 2), rad, 0, 0, 7); x.fill();
+    if (px < 8) { x.beginPath(); x.ellipse(px + W, py, rad * 2, rad, 0, 0, 7); x.fill(); }
+  }
+  const t = finish(c, { repeat: false, aniso: 4 });
+  t.wrapS = THREE.RepeatWrapping;
+  return t;
+});
+
 // Ground: soft noise in grey, tinted by vertex colours (grass, mud, sand).
 export const groundTex = () => once('ground', () => {
   const S = 256, c = cv(S, S), x = c.getContext('2d'), r = rng(5);

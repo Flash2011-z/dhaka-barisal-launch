@@ -1,8 +1,72 @@
 import * as THREE from 'three';
 
+// The small wind ripples, as a tiling texture made once at start-up (no image file).
+// R, G: the slope of the ripple surface (0.5 = flat). Sampled through mipmaps, so far away the ripples
+// average out to calm water instead of shimmering stripes, which is how a wide river looks from a deck.
+// B: a slow, blotchy field for the patches of ruffled and glassy water that wind gusts leave.
+// A: a second, finer blotchy field that bends the lines of scum and foam the current draws on the water.
+function rippleTexture() {
+  const N = 256, data = new Uint8Array(N * N * 4);
+  let a = 9731;
+  const rand = () => ((a = (a * 16807) % 2147483647) / 2147483647);
+  // whole-number wave vectors so the pattern tiles; most of them travel roughly downwind (+x)
+  const waves = [];
+  for (let i = 0; i < 56; i++) {
+    const k = 2 + Math.pow(rand(), 1.6) * 26;
+    const th = (rand() - 0.5) * 2.2 + (rand() < 0.2 ? Math.PI / 2 : 0);
+    const kx = Math.round(Math.cos(th) * k), ky = Math.round(Math.sin(th) * k);
+    if (!kx && !ky) continue;
+    const kk = Math.hypot(kx, ky);
+    waves.push([kx, ky, Math.pow(kk, -1.25) * (0.6 + rand() * 0.8), rand() * 6.283]);
+  }
+  const blot = (n, kmax, seed) => {
+    const out = [];
+    a = seed;
+    for (let i = 0; i < n; i++) {
+      const kx = Math.round((rand() - 0.5) * 2 * kmax), ky = Math.round((rand() - 0.5) * 2 * kmax);
+      if (!kx && !ky) { i--; continue; }
+      out.push([kx, ky, 1 / Math.hypot(kx, ky), rand() * 6.283]);
+    }
+    return out;
+  };
+  const B = blot(14, 4, 4421), A = blot(18, 6, 7717);
+  const gx = new Float32Array(N * N), gy = new Float32Array(N * N), fb = new Float32Array(N * N), fa = new Float32Array(N * N);
+  let gm = 0;
+  const range = (f) => { let lo = 1e9, hi = -1e9; for (const v of f) { lo = Math.min(lo, v); hi = Math.max(hi, v); } return [lo, hi - lo || 1]; };
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const u = (x / N) * 6.283185, v = (y / N) * 6.283185, i = y * N + x;
+      let dx = 0, dy = 0, b = 0, al = 0;
+      for (const [kx, ky, amp, ph] of waves) {
+        const c = Math.cos(kx * u + ky * v + ph) * amp;
+        dx += c * kx; dy += c * ky;
+      }
+      for (const [kx, ky, amp, ph] of B) b += Math.sin(kx * u + ky * v + ph) * amp;
+      for (const [kx, ky, amp, ph] of A) al += Math.sin(kx * u + ky * v + ph) * amp;
+      gx[i] = dx; gy[i] = dy; fb[i] = b; fa[i] = al;
+      gm = Math.max(gm, Math.abs(dx), Math.abs(dy));
+    }
+  }
+  const [b0, bs] = range(fb), [a0, as] = range(fa);
+  for (let i = 0; i < N * N; i++) {
+    data[i * 4] = Math.round(127.5 + (gx[i] / gm) * 127);
+    data[i * 4 + 1] = Math.round(127.5 + (gy[i] / gm) * 127);
+    data[i * 4 + 2] = Math.round(((fb[i] - b0) / bs) * 255);
+    data[i * 4 + 3] = Math.round(((fa[i] - a0) / as) * 255);
+  }
+  const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.colorSpace = THREE.NoColorSpace;
+  t.needsUpdate = true;
+  return t;
+}
+
 // River water: moving waves, murky river colour, reflections (high quality), shadows and sun glitter.
 // The plane follows the camera; waves use world coordinates so they do not slide.
-export function buildWater(quality) {
+export function buildWater(quality, anisotropy = 1) {
   const high = quality !== 'low';
   const seg = high ? 160 : 80;
   const geo = new THREE.PlaneGeometry(3600, 3600, seg, seg);
@@ -10,6 +74,10 @@ export function buildWater(quality) {
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, THREE.UniformsLib.lights, {
     uTime: { value: 0 },
     uWave: { value: 0.3 },
+    uRip: { value: null },
+    // the river's flow at the camera: direction (x, z), and how far the surface has drifted (m) for the scum lines
+    uFlow: { value: new THREE.Vector2(0, -1) },
+    uDrift: { value: 0 },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
     uSunCol: { value: new THREE.Color('#fff2d0') },
     uSkyCol: { value: new THREE.Color('#9fb7c4') },
@@ -29,8 +97,12 @@ export function buildWater(quality) {
     uLD: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) },
     uLC: { value: [...Array(12)].map(() => new THREE.Color()) }
   }]);
+  const rip = rippleTexture();
+  rip.anisotropy = anisotropy;
+  uniforms.uRip.value = rip;
   const mat = new THREE.ShaderMaterial({
     uniforms,
+    defines: high ? {} : { LOW: 1 },
     fog: true,
     lights: true,
     vertexShader: /* glsl */`
@@ -60,7 +132,8 @@ export function buildWater(quality) {
       uniform float uTime; uniform float uWave; uniform float uNight; uniform float uReflOn;
       uniform vec3 uSunDir; uniform vec3 uMoonDir; uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform vec3 uDeep; uniform vec3 uShallow;
       uniform vec3 uSpotPos; uniform vec3 uSpotDir; uniform float uSpotI;
-      uniform sampler2D uRefl;
+      uniform sampler2D uRefl; uniform sampler2D uRip;
+      uniform vec2 uFlow; uniform float uDrift;
       uniform vec4 uLA[4]; uniform vec4 uLB[4]; uniform vec4 uLD[4]; uniform vec3 uLC[12];
       varying vec3 vW;
       varying vec4 vRefl;
@@ -119,27 +192,40 @@ export function buildWater(quality) {
       }
       void main() {
         vec2 p = vW.xz;
+        float dist = length(cameraPosition - vW);
+        // the long swell, drawn as sines (it also lifts the surface in the vertex shader); the shortest of
+        // them fades out with distance, where it would only make regular stripes
         vec2 g = vec2(0.0);
         g += wv(p, normalize(vec2(0.3, 1.0)), 0.06, 1.0, 0.45 * uWave);
         g += wv(p, normalize(vec2(-0.8, 0.6)), 0.09, 1.4, 0.3 * uWave);
-        g += wv(p, normalize(vec2(1.0, -0.2)), 0.23, 2.1, 0.12 * (0.4 + uWave));
-        g += wv(p, normalize(vec2(-0.4, -1.0)), 0.71, 3.1, 0.035);
-        g += wv(p, normalize(vec2(0.9, 0.7)), 1.37, 4.3, 0.018);
-        g += wv(p, normalize(vec2(-1.0, 0.25)), 2.9, 6.0, 0.008);
-        g += wv(p, normalize(vec2(0.2, -0.9)), 5.3, 7.5, 0.004);
+        g += wv(p, normalize(vec2(1.0, -0.2)), 0.23, 2.1, 0.12 * (0.4 + uWave)) * smoothstep(700.0, 180.0, dist);
+        // wind gusts leave patches of ruffled water between smoother, glassier stretches
+        float gust = texture2D(uRip, p / 1300.0 + uTime * vec2(0.0011, 0.0006)).b;
+        float rough = mix(0.35, 1.35, smoothstep(0.25, 0.8, gust)) * (0.55 + 0.6 * uWave);
+        // the wind ripples: two layers of the ripple texture, crossing and drifting at different speeds
+        vec2 r1 = texture2D(uRip, p / 21.0 + uTime * vec2(0.021, 0.013)).rg - 0.5;
+        vec2 q = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8);
+        #ifdef LOW
+        g += r1 * 0.2 * rough;
+        #else
+        vec2 r2 = texture2D(uRip, q / 57.0 + uTime * vec2(-0.009, 0.014)).rg - 0.5;
+        g += (r1 * 0.16 + r2 * 0.12) * rough;
+        #endif
         vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
         vec3 v = normalize(cameraPosition - vW);
-        float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
         float shadow = getShadowMask();
-        // body colour: murky, a little lighter on the wave faces
-        vec3 base = mix(uDeep, uShallow, clamp(0.35 + g.x * 2.5 + g.y * 1.5, 0.0, 1.0));
+        // body colour: silty, lighter on the wave faces turned to the light (sunlight scattered by the silt)
+        vec3 base = mix(uDeep, uShallow, clamp(0.4 + g.x * 2.2 + g.y * 1.3, 0.0, 1.0));
+        float sunUp = smoothstep(-0.05, 0.25, uSunDir.y);
+        base *= 1.0 + 0.35 * sunUp * clamp(dot(n, uSunDir) * 2.0 - 1.2, 0.0, 1.0);
         // moon shadows are faint; at night the water turns a dark blue-grey, not brown
         base *= mix(mix(0.72, 1.0, shadow), 1.0, uNight * 0.8);
         base = mix(base, base * vec3(0.2, 0.24, 0.32), uNight);
         vec3 sky = uSkyCol;
         if (uReflOn > 0.5) {
           vec4 rc = vRefl;
-          rc.xy += n.xz * rc.w * 0.09;
+          rc.xy += n.xz * rc.w * 0.06;
           // fade to the plain sky colour near the edges of the reflection image, so no hard border shows
           vec2 ruv = rc.xy / rc.w;
           float edge = smoothstep(0.0, 0.08, ruv.x) * smoothstep(1.0, 0.92, ruv.x) * smoothstep(0.0, 0.08, ruv.y) * smoothstep(1.0, 0.92, ruv.y);
@@ -147,10 +233,26 @@ export function buildWater(quality) {
         }
         // muddy river water: reflections are dimmer and take on the water's colour
         float lum = dot(sky, vec3(0.3, 0.59, 0.11));
-        sky = mix(sky, vec3(lum), 0.5);
-        sky = mix(sky, base * 1.7, 0.3 * (1.0 - uNight));
-        float refl = clamp(0.08 + fres * 0.5, 0.0, 0.5);
+        sky = mix(sky, vec3(lum), 0.4);
+        sky = mix(sky, base * 1.7, 0.22 * (1.0 - uNight));
+        // close by you look down into the brown water; toward the far bank it turns into a sheet of pale sky
+        float refl = clamp(0.06 + fres * 0.85, 0.0, 0.82) * (1.0 - 0.3 * uNight);
         vec3 col = mix(base, sky, refl);
+        // the lines of scum, foam and bits of weed the current strings out along the river; they wander,
+        // break up, and drift downstream with the water (not on Low, to save work on old phones)
+        #ifndef LOW
+        {
+          vec2 fl = uFlow, pf = vec2(-fl.y, fl.x);
+          float along = dot(p, fl) - uDrift, across = dot(p, pf);
+          float bend = texture2D(uRip, vec2(across / 1400.0, along / 1100.0)).a;
+          float ph = across / 37.0 + bend * 3.0;
+          float w = fwidth(ph);
+          float line = smoothstep(0.94 - w * 2.0, 1.0, 1.0 - abs(fract(ph) - 0.5) * 2.0) * smoothstep(0.5, 0.15, w);
+          float broken = smoothstep(0.55, 0.8, texture2D(uRip, vec2(across / 160.0, along / 260.0) + 0.37).a);
+          float fade = smoothstep(450.0, 60.0, dist) * (1.0 - uNight * 0.7);
+          col = mix(col, vec3(0.74, 0.7, 0.6) * (0.55 + 0.45 * shadow) * mix(1.0, 0.25, uNight), line * broken * fade * 0.22);
+        }
+        #endif
         vec3 r = reflect(-uSunDir, n);
         float sp = pow(max(dot(r, v), 0.0), 260.0) * 4.0 + pow(max(dot(r, v), 0.0), 24.0) * 0.15;
         col += uSunCol * sp * smoothstep(-0.05, 0.1, uSunDir.y) * shadow;

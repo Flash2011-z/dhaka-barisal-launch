@@ -414,3 +414,159 @@ export function buildBulkhead(len = 60, seed = 0) {
   g.userData = { length: len, beam, kind: 'bulk' };
   return g;
 }
+
+// ---------------- cargo coaster / oil tanker ----------------
+// The steel motor vessels that carry cement clinker, fertiliser, containers and fuel up the Meghna from
+// Chittagong and Mongla: a long low hull riding deep when loaded, a raised forecastle at the bow, and
+// the white accommodation block with the wheelhouse at the stern. Tankers have a pipe deck and a catwalk.
+const COASTER = [
+  { hull: '#1f3f6a', boot: '#8a2a22', house: '#f0ece2', trim: '#2f6fa8', funnel: '#e0b030' },
+  { hull: '#2b2d30', boot: '#9a3326', house: '#ece8dc', trim: '#b8322b', funnel: '#2f6fa8' },
+  { hull: '#6a1f1c', boot: '#3a3a3a', house: '#f2efe6', trim: '#2f7d4f', funnel: '#f2efe6' },
+  { hull: '#2f5f3a', boot: '#8a2a22', house: '#efeadf', trim: '#e0a020', funnel: '#c0392b' },
+  { hull: '#3a4048', boot: '#a03a2a', house: '#f0ece2', trim: '#1f3f6a', funnel: '#e8c84a' }
+];
+export function buildCoaster(seed = 0) {
+  const r = rnd(seed + 113);
+  const g = new THREE.Group();
+  const tanker = seed % 3 === 1;
+  const len = 58 + r() * 22, beam = 11 + r() * 2;
+  const pal = COASTER[seed % COASTER.length];
+  const hull = loftHull({
+    len, beam, depth: 4.2, draft: 3.1, bowRise: 1.6, sternRise: 0.4, sternW: 0.85, keelRise: 0.12,
+    bands: [{ d: 0.12, c: '#e8e2d0' }, { d: 0.9, c: pal.hull }, { d: 1.0, c: '#e8e2d0' }],
+    base: pal.boot, bottom: pal.boot, inner: '#4a4c50', N: 34
+  });
+  hull.add(g);
+  const mid = hull.floorAt(0), deck = mid.top - 0.05;
+  // the main deck plating
+  box(g, mid.w * 1.86, 0.1, len * 0.74, tanker ? '#7a3a2e' : '#5a5e62', 0, deck - 0.05, -len * 0.02);
+  // forecastle: a raised deck at the bow with a mast and the anchor windlass
+  const fz = -len * 0.34, fw = hull.sec(0.8).w * 1.75;
+  box(g, fw, 1.4, len * 0.08, pal.hull, 0, deck + 0.7, fz);
+  box(g, fw + 0.04, 0.12, len * 0.08, '#c9c4b6', 0, deck + 1.45, fz);
+  cyl(g, 0.12, 0.14, 6, '#e8e2d0', 0, deck + 4.4, fz - 1, 0, 0, 0, 6);
+  if (tanker) {
+    // pipe deck: a fore-and-aft catwalk on legs, the cargo pipes and the manifold amidships
+    const cl = len * 0.56, cz = -len * 0.06;
+    box(g, 1.0, 0.1, cl, '#d8d4c8', 0, deck + 1.6, cz);
+    for (let z = cz - cl / 2; z <= cz + cl / 2; z += 4) cyl(g, 0.06, 0.06, 1.6, '#d8d4c8', 0, deck + 0.8, z, 0, 0, 0, 4);
+    for (const x of [-1.8, -1.2, 1.3, 2]) cyl(g, 0.16, 0.16, cl, '#3a3c40', x, deck + 0.35, cz, Math.PI / 2, 0, 0, 6);
+    box(g, mid.w * 1.4, 0.9, 1.2, '#3a3c40', 0, deck + 0.5, cz);
+    for (let z = cz - cl / 2 + 3; z < cz + cl / 2; z += cl / 6) cyl(g, 0.35, 0.35, 0.5, '#c9ccd0', mid.w * 0.6, deck + 0.3, z);
+  } else {
+    // cargo hatches: long raised coamings with grey covers; sometimes a few containers or a canvas tarp
+    const hl = len * 0.5, hz = -len * 0.07, hw = mid.w * 1.5;
+    box(g, hw, 1.4, hl, pal.hull, 0, deck + 0.7, hz);
+    const cover = pick(r, ['#6a6e72', '#2f6a8a', '#7a7a6a']);
+    for (let k = 0; k < 4; k++) box(g, hw - 0.2, 0.35, hl / 4 - 0.25, cover, 0, deck + 1.55, hz - hl / 2 + hl / 8 + k * hl / 4, 0, 0, 0);
+    if (seed % 3 === 2) {
+      const cc = ['#b8322b', '#2f6fa8', '#2f7d4f', '#d8a030', '#6a6e72', '#e8e2d0'];
+      for (let k = 0; k < 6; k++) for (const x of [-1.3, 1.3]) {
+        if (r() < 0.2) continue;
+        box(g, 2.44, 2.6, 6, pick(r, cc), x, deck + 3.05, hz - hl / 2 + 3.2 + k * 6.3);
+      }
+    }
+  }
+  // the accommodation and wheelhouse at the stern
+  const az = len * 0.36, aw = mid.w * 1.7;
+  box(g, aw, 2.6, 9, pal.house, 0, deck + 1.3, az);
+  box(g, aw * 0.86, 2.5, 7, pal.house, 0, deck + 3.85, az + 0.5);
+  box(g, aw * 0.86 + 0.04, 0.12, 7.04, pal.trim, 0, deck + 2.6, az + 0.5);
+  // the wheelhouse: a band of dark windows across the front, and bridge wings out to the sides
+  box(g, aw * 0.7, 2.3, 4.6, pal.house, 0, deck + 6.25, az - 0.2);
+  box(g, aw * 0.7 + 0.04, 1.0, 4.64, '#1e2a32', 0, deck + 6.65, az - 0.2);
+  box(g, aw * 1.0, 0.15, 2.2, pal.house, 0, deck + 5.15, az - 1.6);
+  box(g, aw * 0.8, 0.18, 5.2, pal.trim, 0, deck + 7.5, az - 0.2);
+  // portholes along the accommodation
+  for (const sd of [-1, 1]) for (let k = 0; k < 4; k++) {
+    part(g, new THREE.CircleGeometry(0.22, 8), '#22303a', sd * (aw / 2 + 0.02), deck + 1.6, az - 3 + k * 2, 0, sd * Math.PI / 2, 0, VC2);
+  }
+  // the funnel with its company band, and a radar mast with a scanner
+  const fz2 = az + 3.2;
+  box(g, 1.8, 3.2, 2.2, pal.funnel, 0, deck + 6.6, fz2);
+  box(g, 1.84, 0.6, 2.24, '#1b1b1b', 0, deck + 8.0, fz2);
+  cyl(g, 0.1, 0.1, 4, '#e8e2d0', 0, deck + 9.5, az - 0.6, 0, 0, 0, 6);
+  box(g, 2.2, 0.12, 0.25, '#e8e2d0', 0, deck + 10.6, az - 0.6);
+  box(g, 1.6, 0.12, 0.3, '#2b2b2b', 0, deck + 11.6, az - 0.6);
+  // railings round the stern, lifebuoys and a flag
+  for (const sd of [-1, 1]) box(g, 0.05, 0.9, 9, '#e8e2d0', sd * (aw / 2 + 0.3), deck + 3.05, az);
+  for (const sd of [-1, 1]) part(g, new THREE.TorusGeometry(0.35, 0.09, 5, 10), '#e05a20', sd * (aw / 2 + 0.05), deck + 1.6, az + 3.2, 0, Math.PI / 2, 0);
+  cyl(g, 0.04, 0.04, 2.6, '#e8e2d0', 0, deck + 1.3, len * 0.49, 0, 0, 0, 4);
+  box(g, 0.02, 0.8, 1.3, '#1f6f3a', 0, deck + 2.2, len * 0.49 + 0.66);
+  part(g, new THREE.CircleGeometry(0.24, 10), '#d62828', 0.015, deck + 2.2, len * 0.49 + 0.6, 0, Math.PI / 2, 0, VC2);
+  // tyres hung as fenders, and the crew
+  for (let z = -len * 0.3; z < len * 0.3; z += len / 7) {
+    const s = hull.sec(-2 * z / len);
+    for (const sd of [-1, 1]) tyre(g, sd * (s.w + 0.1), s.top - 0.5, z);
+  }
+  person(g, r, aw * 0.45, deck + 5.25, az - 2.2, false, Math.PI / 2);
+  if (r() < 0.7) person(g, r, -1.5, deck, -len * 0.25, false, r() * 6);
+  mergeStatic(g);
+  g.userData = { length: len, beam, kind: 'bulk', type: tanker ? 'tanker' : 'coaster' };
+  return g;
+}
+
+// ---------------- sand dredger ----------------
+// The dredgers that pump sand out of the riverbed all along the Meghna: a rusty steel pontoon with the
+// engine and pump under a tin shed, a tall steel ladder (the suction frame) slung over the bow into the
+// water, and a long floating pipe on oil drums that carries the sand-water away to a bulkhead or the bank.
+export function buildDredger(seed = 0) {
+  const r = rnd(seed + 211);
+  const g = new THREE.Group();
+  const len = 22 + r() * 6, beam = 8 + r() * 1.5;
+  const rust = pick(r, ['#6a3a26', '#5a3424', '#7a4430']);
+  // the pontoon: a plain box hull riding low, rust streaks on dark paint
+  box(g, beam, 1.8, len, '#2b2a28', 0, -0.2, 0);
+  box(g, beam + 0.04, 0.5, len + 0.04, rust, 0, 0.45, 0);
+  box(g, beam - 0.3, 0.1, len - 0.3, '#4a4440', 0, 0.75, 0);
+  // the shed over the engine and the pump: corrugated tin, blue or rusty
+  const shedC = pick(r, ['#2f6fa8', '#8a8e92', rust, '#3a7a5a']);
+  box(g, beam * 0.7, 2.6, len * 0.45, '#8a8e92', 0, 2.1, len * 0.12);
+  const roof = new THREE.CylinderGeometry(beam * 0.55, beam * 0.55, len * 0.5, 10, 1, true, -0.62, 1.24);
+  roof.rotateX(-Math.PI / 2);
+  part(g, roof, shedC, 0, 3.4 - beam * 0.55 * 0.82 + 0.4, len * 0.12, 0, 0, 0, VC2);
+  // a small cabin on the roof for the crew, with laundry on a line
+  box(g, 3.2, 1.9, 3.2, '#e8e2d0', -beam * 0.12, 4.35, len * 0.28);
+  box(g, 3.6, 0.12, 3.6, shedC, -beam * 0.12, 5.35, len * 0.28);
+  for (let k = 0; k < 4; k++) box(g, 0.5, 0.7, 0.03, pick(r, ['#c0392b', '#e8c84a', '#2f6fa8', '#f2efe6', '#2f8f6f']), beam * 0.2, 4.4, len * 0.18 + k * 0.7);
+  // the exhaust, black with soot
+  cyl(g, 0.18, 0.18, 4, '#1b1b1b', beam * 0.28, 5, len * 0.02, 0, 0, 0, 6);
+  // the A-frame gantry at the bow, and the suction ladder sloping from it down into the river
+  const bz = -len / 2;
+  for (const sd of [-1, 1]) cyl(g, 0.16, 0.2, 7.5, '#c9a030', sd * 1.6, 3.9, bz + 1.4, -0.25, 0, sd * 0.18, 6);
+  box(g, 3.8, 0.3, 0.3, '#c9a030', 0, 7.4, bz + 0.5);
+  const ladLen = 16;
+  const lad = new THREE.Group();
+  for (const sd of [-0.7, 0.7]) box(lad, 0.25, 0.35, ladLen, '#c9a030', sd, 0, -ladLen / 2);
+  for (let k = 1; k < 8; k++) box(lad, 1.4, 0.12, 0.12, '#c9a030', 0, 0, -k * ladLen / 8);
+  cyl(lad, 0.35, 0.35, ladLen, '#3a3c40', 0, -0.4, -ladLen / 2, Math.PI / 2, 0, 0, 8);
+  lad.position.set(0, 1.4, bz + 0.5);
+  lad.rotation.x = -0.42;
+  g.add(lad);
+  // cables from the gantry top to the ladder
+  for (const sd of [-0.6, 0.6]) {
+    const c = new THREE.CylinderGeometry(0.03, 0.03, 11.8, 3);
+    part(g, c, '#1b1b1b', sd, 2.77, bz - 3.15, 0.668, 0, 0);
+  }
+  // the floating discharge pipe: a black pipe on rusty drums, snaking away from the stern to one side
+  const side = seed % 2 ? 1 : -1;
+  let px = side * beam * 0.3, pz = len / 2, ang = side * 0.5;
+  for (let k = 0; k < 9; k++) {
+    const segL = 6.5;
+    const nx = px + Math.sin(ang) * segL, nz = pz + Math.cos(ang) * segL;
+    const c = new THREE.CylinderGeometry(0.32, 0.32, segL, 8);
+    c.rotateX(Math.PI / 2);
+    part(g, c, '#1b1d20', (px + nx) / 2, 0.45, (pz + nz) / 2, 0, ang, 0);
+    for (const sd of [-0.9, 0.9]) cyl(g, 0.4, 0.4, 0.9, k % 2 ? '#8a3a22' : '#2f6fa8', (px + nx) / 2 + Math.cos(ang) * sd, 0.15, (pz + nz) / 2 - Math.sin(ang) * sd, Math.PI / 2, ang, 0, 8);
+    px = nx; pz = nz;
+    ang += side * (0.12 + r() * 0.15) * (k > 3 ? 1 : -0.5);
+  }
+  // tyres, crew watching the pump
+  for (let z = -len * 0.35; z < len * 0.4; z += len / 4) for (const sd of [-1, 1]) tyre(g, sd * (beam / 2 + 0.1), 0.3, z);
+  person(g, r, beam * 0.3, 0.8, -len * 0.2, false, r() * 6);
+  if (r() < 0.6) person(g, r, -beam * 0.3, 0.8, len * 0.38, true, r() * 6);
+  mergeStatic(g);
+  g.userData = { length: len, beam, kind: 'bulk', type: 'dredger' };
+  return g;
+}

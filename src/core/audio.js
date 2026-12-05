@@ -86,6 +86,43 @@ export const Sound = {
     loops.crowd = loopNoise('bandpass', 900, 0.7);
     loops.wind = loopNoise('bandpass', 500, 0.4);
     loops.rain = loopNoise('highpass', 1400, 0.5);
+    // the rush of water along the hull and the hiss of the bow wave, rising with speed
+    loops.wash = loopNoise('bandpass', 1800, 0.6);
+    // other vessels close by (see near()): the hammering single-cylinder "shallow engine" of a trawler or
+    // a nouka, and the deep throb of a bulkhead's or a coaster's diesel
+    {
+      const n = loopNoise('bandpass', 320, 1.4);
+      n.s.disconnect();
+      const gate = ctx.createGain(); gate.gain.value = 0;
+      const lfo = ctx.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 8.5;
+      const lfoG = ctx.createGain(); lfoG.gain.value = 0.5;
+      const off = ctx.createConstantSource ? ctx.createConstantSource() : null;
+      lfo.connect(lfoG); lfoG.connect(gate.gain);
+      if (off) { off.offset.value = 0.5; off.connect(gate.gain); off.start(); }
+      n.s.connect(gate); gate.connect(n.f);
+      const thud = ctx.createOscillator(); thud.type = 'triangle'; thud.frequency.value = 55;
+      const thudG = ctx.createGain(); thudG.gain.value = 0;
+      lfoG.connect(thudG.gain);
+      thud.connect(thudG); thudG.connect(n.g);
+      const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      if (pan) { n.g.disconnect(); n.g.connect(pan); pan.connect(master); }
+      lfo.start(); thud.start();
+      loops.thump = { g: n.g, lfo, pan };
+    }
+    {
+      const g = ctx.createGain(); g.gain.value = 0;
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 31;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 110;
+      const am = ctx.createGain(); am.gain.value = 0.7;
+      const beat = ctx.createOscillator(); beat.frequency.value = 3.1;
+      const bg = ctx.createGain(); bg.gain.value = 0.3;
+      beat.connect(bg); bg.connect(am.gain);
+      const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      o.connect(lp); lp.connect(am); am.connect(g);
+      if (pan) { g.connect(pan); pan.connect(master); } else g.connect(master);
+      o.start(); beat.start();
+      loops.rumble = { g, pan };
+    }
     ready = true;
     if (ctx.state === 'suspended') ctx.resume();
     loadFiles();
@@ -108,6 +145,43 @@ export const Sound = {
     } else if (loops.engine.s) {
       loops.engine.s.playbackRate.setTargetAtTime(0.8 + rpm * 0.5, t, 0.5);
     }
+  },
+
+  // the other vessels nearest the launch. thump: level of the nearest trawler (0..1), its pan (-1 left .. 1
+  // right) and its beat (Hz); rumble: the nearest big vessel; wash: the water rushing past at speed (0..1)
+  near({ thump = 0, thumpPan = 0, beat = 8.5, rumble = 0, rumblePan = 0, wash = 0 } = {}) {
+    if (!ready) return;
+    const t = ctx.currentTime;
+    loops.thump.g.gain.setTargetAtTime(thump * 0.22, t, 0.3);
+    loops.thump.lfo.frequency.setTargetAtTime(beat, t, 0.5);
+    if (loops.thump.pan) loops.thump.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, thumpPan)), t, 0.3);
+    loops.rumble.g.gain.setTargetAtTime(rumble * 0.3, t, 0.4);
+    if (loops.rumble.pan) loops.rumble.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, rumblePan)), t, 0.4);
+    loops.wash.g.gain.setTargetAtTime(wash * 0.07, t, 0.4);
+  },
+
+  // a horn from another vessel: far (0 near .. 1 far away) muffles and quietens it, pan places it,
+  // big gives the deep note of a launch or a coaster, otherwise the higher bray of a bulkhead or trawler
+  otherHorn(far = 0.5, pan = 0, big = false, long = false) {
+    if (!ready || muted) return;
+    const t = ctx.currentTime + 0.02;
+    const len = long ? 1.8 : 0.8;
+    const out = ctx.createGain(); out.gain.value = 0.9 * (1 - far * 0.8);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900 - far * 650;
+    const pn = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    out.connect(lp);
+    if (pn) { pn.pan.value = Math.max(-1, Math.min(1, pan)); lp.connect(pn); pn.connect(master); } else lp.connect(master);
+    const base = big ? 92 : 150 + Math.random() * 60;
+    [[base, 0.16], [base * 1.26, 0.12], [base * 2, 0.04]].forEach(([f, v]) => {
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(v, t + 0.1);
+      g.gain.setValueAtTime(v, t + len - 0.3);
+      g.gain.linearRampToValueAtTime(0, t + len + far * 0.6);   // a far horn's echo off the banks lingers
+      o.connect(g); g.connect(out);
+      o.start(t); o.stop(t + len + 0.7);
+    });
   },
 
   horn(long = false) {
