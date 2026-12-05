@@ -27,8 +27,9 @@ export class Smoke {
         void main() {
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mvPosition;
-          gl_PointSize = aSize * uScale / max(1.0, -mvPosition.z);
-          vA = aAlpha;
+          gl_PointSize = min(aSize * uScale / max(1.0, -mvPosition.z), 600.0);
+          // a puff drifting right past the camera would cover the whole screen in grey: fade it out close up
+          vA = aAlpha * smoothstep(6.0, 30.0, -mvPosition.z);
           #include <fog_vertex>
         }`,
       fragmentShader: /* glsl */`

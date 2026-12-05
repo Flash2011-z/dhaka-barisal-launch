@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
+import { sunPos, sunTimes } from './climate.js';
 
 // Sky, sun, moon, stars, fog and lights, all driven by the game clock (minutes since midnight).
+// With a day of the year set (setDay), the sun follows its real path over the river on that date;
+// without one, a simple day from 06:12 to 17:24.
 const SUNRISE = 6.2 * 60, SUNSET = 17.4 * 60;
 
 function mix(a, b, t) { return a.clone().lerp(b, t); }
@@ -95,7 +98,8 @@ export class SkySystem {
     this.nightDome.renderOrder = -2;
     this.nightDome.frustumCulled = false;
     scene.add(this.nightDome);
-    this.wx = { storm: 0, smog: 0, mist: 0, flash: 0 };
+    this.wx = { storm: 0, smog: 0, mist: 0, flash: 0, fog: 0, rain: 0 };
+    this.doy = 0;
 
     // moon
     this.moon = new THREE.Mesh(new THREE.SphereGeometry(40, 16, 12), new THREE.MeshBasicMaterial({ color: '#fff8e0', fog: false, transparent: true, opacity: 0 }));
@@ -106,20 +110,31 @@ export class SkySystem {
     this.fogBoost = 0;
   }
 
+  // the day of the year (1..365) for the real sun path; 0 for the simple one
+  setDay(doy) { this.doy = doy || 0; this.times = doy ? sunTimes(doy) : null; this.envMins = -1e9; }
+
   // mins: clock time. focus: point the light and sky follow (the player's launch). camPos: camera position.
   update(mins, focus, camPos, water) {
-    const day = (mins - SUNRISE) / (SUNSET - SUNRISE);
     let elev;
-    if (day >= 0 && day <= 1) elev = Math.sin(day * Math.PI) * 52;
-    else {
-      const nightLen = 1440 - (SUNSET - SUNRISE);
-      let k = ((mins - SUNSET + 1440) % 1440) / nightLen;
-      elev = -Math.sin(k * Math.PI) * 30;
-    }
     // the river runs north to south (-z); the sun rises in the east (-x) and sets in the west (+x), low in the south
-    const az = (day >= 0 && day <= 1 ? day : 1) * Math.PI;
-    const er = THREE.MathUtils.degToRad(elev);
-    this.sunDir.set(-Math.cos(az) * Math.cos(er), Math.sin(er), -0.45 * Math.sin(az) * Math.cos(er)).normalize();
+    if (this.doy) {
+      const sp = sunPos(this.doy, mins);
+      elev = sp.alt;
+      const er = THREE.MathUtils.degToRad(Math.max(elev, -12));
+      this.sunDir.set(-Math.sin(sp.az) * Math.cos(er), Math.sin(er), Math.cos(sp.az) * Math.cos(er)).normalize();
+    } else {
+      const day = (mins - SUNRISE) / (SUNSET - SUNRISE);
+      if (day >= 0 && day <= 1) elev = Math.sin(day * Math.PI) * 52;
+      else {
+        const nightLen = 1440 - (SUNSET - SUNRISE);
+        let k = ((mins - SUNSET + 1440) % 1440) / nightLen;
+        elev = -Math.sin(k * Math.PI) * 30;
+      }
+      const az = (day >= 0 && day <= 1 ? day : 1) * Math.PI;
+      const er = THREE.MathUtils.degToRad(elev);
+      this.sunDir.set(-Math.cos(az) * Math.cos(er), Math.sin(er), -0.45 * Math.sin(az) * Math.cos(er)).normalize();
+    }
+    this.elev = elev;
     this.sky.material.uniforms.sunPosition.value.copy(this.sunDir);
     this.sky.material.uniforms.time.value = performance.now() / 1000;
     this.sky.position.copy(camPos);
@@ -140,14 +155,18 @@ export class SkySystem {
     // evening mist settling on the river
     fog = mix(fog, new THREE.Color(n > 0.5 ? '#3d4658' : '#c9ccc8'), wx.mist * 0.7);
     if (this.fogBoost > 0) fog = mix(fog, new THREE.Color(n > 0.5 ? '#3a4250' : '#d4d8d6'), this.fogBoost);
+    // river fog: milky white by day, gold at sunrise, a dull blue-grey glow at night
+    if (wx.fog > 0) fog = mix(fog, mix(new THREE.Color(n > 0.5 ? '#3b4350' : '#d2d5d3'), new THREE.Color('#e6cfb0'), golden * 0.5), wx.fog * 0.9);
+    // rain greys everything out
+    if (wx.rain > 0) fog = mix(fog, new THREE.Color(n > 0.5 ? '#2a2f36' : '#8a9298'), wx.rain * 0.5);
     // a kalbaishakhi storm: slate-grey murk, lit up by lightning
     fog = mix(fog, new THREE.Color(n > 0.5 ? '#22262c' : '#5d646a'), st * 0.85);
     if (wx.flash > 0) fog = mix(fog, new THREE.Color('#c8d0e8'), wx.flash * 0.6);
     this.scene.fog.color.copy(fog);
     // about 90% haze at the edge of the view (so the far end of the world is never seen), much less nearer in
     const base = 1.5 / (3200 * Math.max(0.62, this.farMul || 1));   // Low keeps a lighter haze, so towns stay readable
-    const boost = Math.max(this.fogBoost, st * 0.4, wx.mist * 0.22);
-    this.scene.fog.density = THREE.MathUtils.lerp(base, 0.0055, boost) * (1 + n * 0.45) * (1 + wx.smog * 1.6 * (1 - n));
+    const boost = Math.max(this.fogBoost, st * 0.4, wx.mist * 0.22, wx.rain * 0.45);
+    this.scene.fog.density = Math.max(THREE.MathUtils.lerp(base, 0.0055, boost) * (1 + n * 0.45) * (1 + wx.smog * 1.6 * (1 - n)), wx.fog * wx.fog * 0.0085);
     const su = this.sky.material.uniforms;
     su.turbidity.value = 4.2 + wx.smog * 5 + st * 6;
     su.cloudCoverage.value = 0.35 + st * 0.62;
@@ -166,7 +185,7 @@ export class SkySystem {
       this.sun.intensity = 0.6 * n;
       this.sun.color.set('#b8c8ff');
     }
-    this.sun.intensity *= 1 - st * 0.8;
+    this.sun.intensity *= (1 - st * 0.8) * (1 - wx.fog * 0.55);
     this.hemi.intensity = (0.75 - 0.1 * n) * (1 - st * 0.3) + wx.flash * 6;   // less flat fill by day, so the sun gives shape and contrast; a darker night, so the launches' lights stand out
     this.hemi.color.copy(mix(mix(new THREE.Color('#d6e6ff'), new THREE.Color('#ffc59a'), golden * 0.6), new THREE.Color('#7f93c8'), n));
     this.hemi.groundColor.copy(mix(new THREE.Color('#5c5236'), new THREE.Color('#2a3140'), n));
@@ -187,16 +206,19 @@ export class SkySystem {
       if (old) old.dispose();
     }
 
-    this.stars.material.opacity = THREE.MathUtils.clamp((n - 0.5) * 2, 0, 1) * (1 - this.fogBoost) * (1 - st) * (1 - wx.mist * 0.5);
+    this.stars.material.opacity = THREE.MathUtils.clamp((n - 0.5) * 2, 0, 1) * (1 - this.fogBoost) * (1 - st) * (1 - wx.mist * 0.5) * (1 - wx.fog);
     const moonDir = new THREE.Vector3(0.5, 0.35 + n * 0.2, -0.8).normalize();
     this.moon.position.copy(camPos).addScaledVector(moonDir, 2200 * (this.farMul || 1));
-    this.moon.material.opacity = THREE.MathUtils.clamp((n - 0.4) * 2, 0, 1) * (1 - this.fogBoost) * (1 - st);
+    this.moon.material.opacity = THREE.MathUtils.clamp((n - 0.4) * 2, 0, 1) * (1 - this.fogBoost) * (1 - st) * (1 - wx.fog * 0.8);
 
     if (water) {
       const u = water.userData.uniforms;
       u.uSunDir.value.copy(this.sunDir);
       u.uSunCol.value.copy(this.sun.color).multiplyScalar((1 - n) * (1 - st * 0.9));
       u.uSkyCol.value.copy(fog).lerp(new THREE.Color('#a8c4d4'), (1 - n) * (1 - golden) * 0.5);
+      // the sky overhead, for the water to mirror: a hazy blue by day, a warm grey at dusk, dark at night,
+      // leaden under storm clouds
+      u.uZenith.value.set('#6f92b6').lerp(new THREE.Color('#8c8aa0'), golden).lerp(new THREE.Color('#0d1626'), n).lerp(new THREE.Color('#3c444c'), st * (1 - n));
       u.uNight.value = n;
       u.uMoonDir.value.copy(moonDir);
     }

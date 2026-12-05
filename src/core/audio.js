@@ -310,6 +310,48 @@ export const Sound = {
     }
   },
 
+  // One mosque's call to prayer, from a loudspeaker on its minaret somewhere on the bank. rate varies the
+  // muezzin's voice a little; set(level, pan, far) is called each frame as the launch moves (far 0 near ..
+  // 1 far: the far ones lose their brightness over the water and ring with a little echo off the banks).
+  // Returns null without a recording.
+  azanVoice({ rate = 1, gain = 1 } = {}) {
+    if (!ready || !buf.azan) return null;
+    const t = ctx.currentTime;
+    const s = ctx.createBufferSource(); s.buffer = buf.azan; s.playbackRate.value = rate;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 180 + Math.random() * 120;   // a small horn speaker
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400;
+    const g = ctx.createGain(); g.gain.value = 0.0001;
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    // the echo: shared by all the voices, so a chorus of mosques rings over the river
+    if (!loops.echo) {
+      const d = ctx.createDelay(1.5); d.delayTime.value = 0.38;
+      const fb = ctx.createGain(); fb.gain.value = 0.32;
+      const elp = ctx.createBiquadFilter(); elp.type = 'lowpass'; elp.frequency.value = 1300;
+      const out = ctx.createGain(); out.gain.value = 0.55;
+      d.connect(elp); elp.connect(fb); fb.connect(d); elp.connect(out); out.connect(master);
+      loops.echo = { input: d };
+    }
+    const send = ctx.createGain(); send.gain.value = 0.2;
+    s.connect(hp); hp.connect(lp); lp.connect(g);
+    if (pan) { g.connect(pan); pan.connect(master); } else g.connect(master);
+    g.connect(send); send.connect(loops.echo.input);
+    s.start(t);
+    const v = {
+      done: false,
+      set(level, p, far) {
+        if (v.done) return;
+        const n = ctx.currentTime;
+        g.gain.setTargetAtTime(muted ? 0.0001 : Math.max(0.0001, level * gain * 0.42), n, 0.6);
+        lp.frequency.setTargetAtTime(700 + 2600 * (1 - far), n, 0.6);
+        send.gain.setTargetAtTime(0.12 + far * 0.4, n, 0.6);
+        if (pan) pan.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, p)), n, 0.4);
+      },
+      stop(sec = 2) { if (v.done) return; v.done = true; const n = ctx.currentTime; g.gain.setTargetAtTime(0.0001, n, sec / 3); s.stop(n + sec + 0.2); }
+    };
+    s.onended = () => { v.done = true; };
+    return v;
+  },
+
   // the call to prayer drifting over the water from a mosque on the bank (only with a recording)
   azan() {
     if (!ready || muted || !buf.azan) return false;

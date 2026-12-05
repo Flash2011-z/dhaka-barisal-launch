@@ -6,7 +6,7 @@ const defaults = {
   mute: false,
   controls: 'drag',
   quality: 'auto',
-  weather: 'auto',   // auto: a storm sometimes; clear; storm: always
+  weather: 'auto',   // auto: the real seasons (world/climate.js); clear; rain (monsoon); storm (kalbaishakhi); fog (winter)
   launch: 'mkhan7',
   bank: 0,
   runs: 0,

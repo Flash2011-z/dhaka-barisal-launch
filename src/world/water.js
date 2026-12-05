@@ -11,9 +11,11 @@ function rippleTexture() {
   const rand = () => ((a = (a * 16807) % 2147483647) / 2147483647);
   // whole-number wave vectors so the pattern tiles; most of them travel roughly downwind (+x)
   const waves = [];
-  for (let i = 0; i < 56; i++) {
-    const k = 2 + Math.pow(rand(), 1.6) * 26;
-    const th = (rand() - 0.5) * 2.2 + (rand() < 0.2 ? Math.PI / 2 : 0);
+  // (short waves only: with whole-number wave vectors, long ones would all line up with the axes and the
+  // water would look woven)
+  for (let i = 0; i < 96; i++) {
+    const k = 4 + Math.pow(rand(), 1.3) * 30;
+    const th = (rand() - 0.5) * 2.4 + (rand() < 0.2 ? Math.PI / 2 : 0);
     const kx = Math.round(Math.cos(th) * k), ky = Math.round(Math.sin(th) * k);
     if (!kx && !ky) continue;
     const kk = Math.hypot(kx, ky);
@@ -78,6 +80,10 @@ export function buildWater(quality, anisotropy = 1) {
     // the river's flow at the camera: direction (x, z), and how far the surface has drifted (m) for the scum lines
     uFlow: { value: new THREE.Vector2(0, -1) },
     uDrift: { value: 0 },
+    uZenith: { value: new THREE.Color('#7f9fbf') },
+    // the player's launch and the rival, for their wakes: (x, z, heading, speed m/s), (half beam, length, 0, 0)
+    uShip: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+    uShipB: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
     uSunCol: { value: new THREE.Color('#fff2d0') },
     uSkyCol: { value: new THREE.Color('#9fb7c4') },
@@ -102,7 +108,8 @@ export function buildWater(quality, anisotropy = 1) {
   uniforms.uRip.value = rip;
   const mat = new THREE.ShaderMaterial({
     uniforms,
-    defines: high ? {} : { LOW: 1 },
+    // Low: lighter ripples and no wake waves; Medium (phones): only the player's own wake as waves
+    defines: high ? { SHIPS: quality === 'high' ? 2 : 1 } : { LOW: 1, SHIPS: 0 },
     fog: true,
     lights: true,
     vertexShader: /* glsl */`
@@ -133,7 +140,39 @@ export function buildWater(quality, anisotropy = 1) {
       uniform vec3 uSunDir; uniform vec3 uMoonDir; uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform vec3 uDeep; uniform vec3 uShallow;
       uniform vec3 uSpotPos; uniform vec3 uSpotDir; uniform float uSpotI;
       uniform sampler2D uRefl; uniform sampler2D uRip;
-      uniform vec2 uFlow; uniform float uDrift;
+      uniform vec2 uFlow; uniform float uDrift; uniform vec3 uZenith;
+      uniform vec4 uShip[2]; uniform vec4 uShipB[2];
+      // The wake of a moving hull, as real waves on the surface (a Kelvin wake): the V of short, steep
+      // waves in echelon along both arms at 19.5 degrees, the long curved transverse waves inside it, and
+      // the flattened, glassy band the propeller wash leaves straight behind. Returns the surface height
+      // (m) and, in .y, how much of the wind chop the wash has smoothed away.
+      vec2 wakeAt(vec2 p, vec4 S, vec4 B) {
+        float sp = S.w;
+        if (sp < 1.0) return vec2(0.0);
+        vec2 fw = vec2(sin(S.z), -cos(S.z)), rt = vec2(cos(S.z), sin(S.z));
+        vec2 d = p - S.xy;
+        float x = -dot(d, fw) - B.y * 0.45;        // metres astern of the stern
+        float y = abs(dot(d, rt));
+        if (x < -B.y || x > 520.0) return vec2(0.0);
+        float xa = max(x, 0.0) + 4.0;
+        if (y > xa * 0.42 + B.x + 28.0) return vec2(0.0);   // outside the V: nothing to do
+        float k = 9.81 / (sp * sp);                // wavenumber of waves that keep pace with the hull
+        float arm = xa * 0.354 + B.x;              // the wake arm (tan 19.47 deg), starting at the hull's sides
+        float fade = 1.0 / (1.0 + xa / 70.0) * min(1.0, sp / 6.0) * smoothstep(520.0, 300.0, x);
+        // divergent waves: short crests lying at an angle to the track, bunched along the arm
+        float e = (y - arm) / (0.08 * xa + 3.0);
+        float div = sin(k * 3.6 * (xa * 0.58 + y * 0.81)) * exp(-e * e) * 0.6;
+        // transverse waves: long crests across the track, between the arms
+        float inside = smoothstep(arm + 4.0, arm - 0.3 * xa, y);
+        // (their crests are broken up by the chop, so they do not read as neat painted rings)
+        float tr = sin(k * xa + 1.3 + sin(y * 0.21) * 0.8) * inside * 0.1 * (0.6 + 0.4 * sin(y * 0.09 + xa * 0.013));
+        // the bow wave along the hull itself
+        float hull = smoothstep(2.0, -B.y, x) * exp(-pow((y - B.x - 1.5) / 2.5, 2.0)) * 0.4;
+        float h = (div + tr) * fade * min(1.6, sp * 0.18) + hull * min(1.0, sp / 8.0);
+        // the propeller wash: churned, then a long smooth strip that slowly closes up
+        float strip = smoothstep(B.x * (1.0 + xa / 120.0) + 2.0, 0.0, y) * smoothstep(-2.0, 6.0, x) * smoothstep(420.0, 40.0, x) * min(1.0, sp / 4.0);
+        return vec2(h, strip);
+      }
       uniform vec4 uLA[4]; uniform vec4 uLB[4]; uniform vec4 uLD[4]; uniform vec3 uLC[12];
       varying vec3 vW;
       varying vec4 vRefl;
@@ -199,60 +238,89 @@ export function buildWater(quality, anisotropy = 1) {
         g += wv(p, normalize(vec2(0.3, 1.0)), 0.06, 1.0, 0.45 * uWave);
         g += wv(p, normalize(vec2(-0.8, 0.6)), 0.09, 1.4, 0.3 * uWave);
         g += wv(p, normalize(vec2(1.0, -0.2)), 0.23, 2.1, 0.12 * (0.4 + uWave)) * smoothstep(700.0, 180.0, dist);
-        // wind gusts leave patches of ruffled water between smoother, glassier stretches
+        // the wakes of the two launches, as slopes on the surface (sampled a step either way)
+        float calm = 0.0;
+        #ifndef LOW
+        for (int i = 0; i < SHIPS; i++) {
+          if (uShip[i].w < 1.0 || distance(p, uShip[i].xy) > 650.0) continue;
+          vec2 w0 = wakeAt(p, uShip[i], uShipB[i]);
+          float hx = wakeAt(p + vec2(0.6, 0.0), uShip[i], uShipB[i]).x, hz = wakeAt(p + vec2(0.0, 0.6), uShip[i], uShipB[i]).x;
+          g += vec2(hx - w0.x, hz - w0.x) / 0.6 * 1.8;
+          calm = max(calm, w0.y);
+        }
+        #endif
+        // wind gusts leave patches of ruffled water between smoother, glassier stretches (cat's paws)
         float gust = texture2D(uRip, p / 1300.0 + uTime * vec2(0.0011, 0.0006)).b;
-        float rough = mix(0.35, 1.35, smoothstep(0.25, 0.8, gust)) * (0.55 + 0.6 * uWave);
-        // the wind ripples: two layers of the ripple texture, crossing and drifting at different speeds
-        vec2 r1 = texture2D(uRip, p / 21.0 + uTime * vec2(0.021, 0.013)).rg - 0.5;
+        float gust2 = texture2D(uRip, p / 340.0 - uTime * vec2(0.0023, 0.0017)).b;
+        float rough = mix(0.3, 1.4, smoothstep(0.2, 0.85, gust * 0.7 + gust2 * 0.45)) * (0.6 + 0.65 * uWave) * (1.0 - 0.7 * calm);
+        // the wind chop: three layers of the ripple texture at different sizes, crossing and drifting at
+        // different speeds, so no pattern ever repeats. Each layer fades out once its ripples are smaller
+        // than a pixel, leaving the far water calm and mirror-like, as it looks from a deck.
         vec2 q = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8);
+        vec2 r0 = texture2D(uRip, p / 5.3 + uTime * vec2(0.071, -0.043)).rg - 0.5;
+        vec2 r1 = texture2D(uRip, q / 14.0 + uTime * vec2(0.031, 0.022)).rg - 0.5;
+        float near = smoothstep(90.0, 15.0, dist);
         #ifdef LOW
-        g += r1 * 0.2 * rough;
+        g += (r0 * 0.22 * near + r1 * 0.26) * rough;
         #else
-        vec2 r2 = texture2D(uRip, q / 57.0 + uTime * vec2(-0.009, 0.014)).rg - 0.5;
-        g += (r1 * 0.16 + r2 * 0.12) * rough;
+        vec2 r2 = texture2D(uRip, vec2(p.x * 0.47 + p.y * 0.88, -p.x * 0.88 + p.y * 0.47) / 41.0 + uTime * vec2(-0.012, 0.017)).rg - 0.5;
+        g += (r0 * 0.28 * near + r1 * 0.26 + r2 * 0.17) * rough;
         #endif
         vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
         vec3 v = normalize(cameraPosition - vW);
-        float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        float ndv = max(dot(n, v), 0.0);
+        // Fresnel from a gentler normal: at a low angle real wavelets hide each other's steep backs, so the
+        // full ripple slope would make the water far too mirror-like
+        float ndvF = max(dot(normalize(vec3(-g.x * 0.45, 1.0, -g.y * 0.45)), v), 0.0);
+        float fres = 0.02 + 0.98 * pow(1.0 - ndvF, 5.0);
         float shadow = getShadowMask();
         // body colour: silty, lighter on the wave faces turned to the light (sunlight scattered by the silt)
-        vec3 base = mix(uDeep, uShallow, clamp(0.4 + g.x * 2.2 + g.y * 1.3, 0.0, 1.0));
         float sunUp = smoothstep(-0.05, 0.25, uSunDir.y);
-        base *= 1.0 + 0.35 * sunUp * clamp(dot(n, uSunDir) * 2.0 - 1.2, 0.0, 1.0);
+        vec3 base = mix(uDeep, uShallow, clamp(0.45 + g.x * 1.6 + g.y * 1.0, 0.0, 1.0));
+        // light scattered back out of the silty water: brighter where you look down into it, and on the
+        // backs of the wavelets that face the sun
+        base *= 0.85 + 0.3 * ndv;
+        base *= 1.0 + 0.4 * sunUp * clamp(dot(n, uSunDir) * 2.0 - 1.1, 0.0, 1.0);
         // moon shadows are faint; at night the water turns a dark blue-grey, not brown
-        base *= mix(mix(0.72, 1.0, shadow), 1.0, uNight * 0.8);
+        base *= mix(mix(0.7, 1.0, shadow), 1.0, uNight * 0.8);
         base = mix(base, base * vec3(0.2, 0.24, 0.32), uNight);
-        vec3 sky = uSkyCol;
+        // what each wavelet mirrors: the sky from the bright hazy horizon up to the deeper colour overhead,
+        // brightest toward the sun. Facets tilted at different angles catch different parts of it, which
+        // is what gives real water its broken, glinting texture.
+        vec3 rv = reflect(-v, n);
+        float el = clamp(rv.y, 0.0, 1.0);
+        vec3 skyG = mix(uSkyCol * 1.08, uZenith, pow(el, 0.55));
+        float toSun = max(dot(normalize(rv.xz + 1e-4), normalize(uSunDir.xz + 1e-4)), 0.0);
+        skyG += uSunCol * 0.18 * pow(toSun, 6.0) * (1.0 - el) * sunUp;
+        vec3 sky = skyG;
         if (uReflOn > 0.5) {
           vec4 rc = vRefl;
-          rc.xy += n.xz * rc.w * 0.06;
-          // fade to the plain sky colour near the edges of the reflection image, so no hard border shows
+          rc.xy += g * rc.w * 0.2;
+          // fade to the sky gradient near the edges of the reflection image, so no hard border shows
           vec2 ruv = rc.xy / rc.w;
           float edge = smoothstep(0.0, 0.08, ruv.x) * smoothstep(1.0, 0.92, ruv.x) * smoothstep(0.0, 0.08, ruv.y) * smoothstep(1.0, 0.92, ruv.y);
-          sky = mix(uSkyCol, texture2DProj(uRefl, rc).rgb, edge);
+          // the mirrored sun is far brighter than a half-float can hold: cap it, or it turns into a NaN that
+          // the glow pass smears over the whole picture
+          // (and the mirror's sky is the raw, very bright sky dome: keep it to the brightness of the sky
+          // the water is lit by, so banks and boats are mirrored but the sky does not turn the river white)
+          vec3 mir = min(texture2DProj(uRefl, rc).rgb, skyG * 1.3);
+          // the mirror image is smooth: keep the ripples' play of light from the gradient on top of it
+          float var = clamp(dot(skyG, vec3(0.333)) / max(dot(uSkyCol, vec3(0.333)), 0.05), 0.7, 1.25);
+          sky = mix(skyG, mir * var, edge);
         }
-        // muddy river water: reflections are dimmer and take on the water's colour
+        // muddy river water: reflections are a little dimmer and take on the water's colour
         float lum = dot(sky, vec3(0.3, 0.59, 0.11));
-        sky = mix(sky, vec3(lum), 0.4);
-        sky = mix(sky, base * 1.7, 0.22 * (1.0 - uNight));
+        sky = mix(sky, vec3(lum), 0.25);
+        sky = mix(sky, base * 1.6, 0.15 * (1.0 - uNight));
         // close by you look down into the brown water; toward the far bank it turns into a sheet of pale sky
-        float refl = clamp(0.06 + fres * 0.85, 0.0, 0.82) * (1.0 - 0.3 * uNight);
+        float refl = clamp(0.04 + fres * 0.9, 0.0, 0.8) * (1.0 - 0.3 * uNight);
         vec3 col = mix(base, sky, refl);
-        // the lines of scum, foam and bits of weed the current strings out along the river; they wander,
-        // break up, and drift downstream with the water (not on Low, to save work on old phones)
-        #ifndef LOW
+        // on a rough day the Meghna's chop breaks into small whitecaps on the steepest wavelets
         {
-          vec2 fl = uFlow, pf = vec2(-fl.y, fl.x);
-          float along = dot(p, fl) - uDrift, across = dot(p, pf);
-          float bend = texture2D(uRip, vec2(across / 1400.0, along / 1100.0)).a;
-          float ph = across / 37.0 + bend * 3.0;
-          float w = fwidth(ph);
-          float line = smoothstep(0.94 - w * 2.0, 1.0, 1.0 - abs(fract(ph) - 0.5) * 2.0) * smoothstep(0.5, 0.15, w);
-          float broken = smoothstep(0.55, 0.8, texture2D(uRip, vec2(across / 160.0, along / 260.0) + 0.37).a);
-          float fade = smoothstep(450.0, 60.0, dist) * (1.0 - uNight * 0.7);
-          col = mix(col, vec3(0.74, 0.7, 0.6) * (0.55 + 0.45 * shadow) * mix(1.0, 0.25, uNight), line * broken * fade * 0.22);
+          float steep = length(r1 * 0.24 + r0 * 0.2 * near) * rough;
+          float cap = smoothstep(0.07, 0.11, steep) * smoothstep(0.55, 1.4, uWave) * smoothstep(0.55, 0.85, gust2);
+          col = mix(col, vec3(0.86, 0.84, 0.78) * (0.6 + 0.4 * shadow) * mix(1.0, 0.2, uNight), cap * 0.55 * smoothstep(500.0, 80.0, dist));
         }
-        #endif
         vec3 r = reflect(-uSunDir, n);
         float sp = pow(max(dot(r, v), 0.0), 260.0) * 4.0 + pow(max(dot(r, v), 0.0), 24.0) * 0.15;
         col += uSunCol * sp * smoothstep(-0.05, 0.1, uSunDir.y) * shadow;
@@ -282,6 +350,7 @@ export function buildWater(quality, anisotropy = 1) {
             col += ll * dash * (0.06 + fres * 0.7) * uNight * (1.0 - 0.35 * uReflOn);
           }
         }
+        col = clamp(col, 0.0, 3.0);
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
