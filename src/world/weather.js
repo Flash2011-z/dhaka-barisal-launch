@@ -37,12 +37,12 @@ export class Rain {
           // the streak: 0.9 m long, along the fall direction
           vec3 dir = normalize(vec3(uWind.x, -fall, uWind.y));
           p -= dir * aEnd * uLen;
-          vA = (aSeed < uAmt ? 1.0 : 0.0) * (0.35 + aEnd * 0.4);
+          vA = (aSeed < uAmt ? 1.0 : 0.0) * (0.4 + aEnd * 0.45);
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
         }`,
       fragmentShader: `
         uniform vec3 uCol; varying float vA;
-        void main() { if (vA < 0.01) discard; gl_FragColor = vec4(uCol, vA * 0.55); }`
+        void main() { if (vA < 0.01) discard; gl_FragColor = vec4(uCol, vA * 0.8); }`
     });
     this.lines = new THREE.LineSegments(g, this.mat);
     this.lines.frustumCulled = false;
@@ -59,7 +59,7 @@ export class Rain {
     u.uFall.value = hail > 0.3 ? 30 : 12 + amount * 12;
     u.uCam.value.copy(camPos);
     u.uWind.value.set(windX, windZ);
-    u.uCol.value.set(hail > 0.3 ? '#f4f6f8' : night > 0.5 ? '#6a7484' : '#c8d0d8');
+    u.uCol.value.set(hail > 0.3 ? '#f4f6f8' : night > 0.5 ? '#8a94a4' : '#dde3ea');
     this.lines.visible = amount > 0.01;
   }
 }

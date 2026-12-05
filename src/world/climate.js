@@ -89,7 +89,8 @@ export function planWeather(mode, leg, rand = Math.random) {
   const sun = sunTimes(doy);
   const night = (m) => { const h = ((m / 60) % 24 + 24) % 24; return h < sun.sunrise / 60 - 0.3 || h > sun.sunset / 60 + 0.3; };
   // the window the voyage itself covers: weather is placed there, so it is met on the river
-  const v0 = depart + 12, v1 = depart + (leg.dueMinutes || 250) * 0.85;
+  // (a quick captain arrives well before the timetable says, so most of it goes in the first two thirds)
+  const v0 = depart + 8, v1 = depart + (leg.dueMinutes || 250) * 0.7;
   const when = (w = () => 1) => { for (let i = 0; i < 30; i++) { const m = pick(v0, v1); if (rand() < w(m)) return m; } return pick(v0, v1); };
 
   const P = { mode, doy, season, sun, events: [], cloud: 0.08, haze: 0, rough: 0, wind: { a: TO_N, v: 3 } };
@@ -174,9 +175,34 @@ export function planWeather(mode, leg, rand = Math.random) {
       if (mo === 10 && rand() < 0.3) ev('fog', Math.max(v0 + 20, Math.min(sun.sunset + pick(30, 90), v1 - 30)), { approach: 50, hold: 400, clear: 60, fog: pick(0.3, 0.6), cloud: 0.15, dark: 0.1 });
     }
   }
+  // The river is never dull: on every run (but Clear) the rain comes, usually more than once, the first
+  // of it soon after leaving the ghat, and a squall blows through on about half of them. The season still
+  // decides what kind: north-westers before the monsoon, showers and drizzle in it, winter's light rain.
+  if (mode !== 'clear' && mode !== 'fog') {
+    const wet = () => P.events.filter((e) => e.rain > 0.15).length;
+    const monsoon = P.season === 'monsoon';
+    if (!P.events.some((e) => e.kind === 'squall' || e.kind === 'depression') && rand() < (mode === 'rain' ? 0.35 : 0.5)) squall(when(kalHour), monsoon);
+    // the first rain soon after casting off
+    if (!P.events.some((e) => e.rain > 0.15 && e.b < depart + 45)) shower(pick(depart + 6, depart + 35), 0.3 + rand() * 0.7);
+    const want = 2 + Math.floor(rand() * 2) + (monsoon || mode === 'rain' ? 1 : 0);
+    for (let i = 0; wet() < want && i < 6; i++) shower(when(), rand());
+    // sometimes it is already raining at the ghat
+    if (rand() < 0.3) ev('drizzle', depart - 12, { ghat: true, approach: 10, hold: pick(10, 30), clear: 15, rain: pick(0.25, 0.5), cloud: 0.8, dark: 0.55, wind: 2, dir: P.wind.a });
+    P.cloud = Math.max(P.cloud, 0.3);
+  }
   P.events.sort((a, b) => a.a - b.a);
   P.forecast = forecastFor(P, rand);
   return P;
+}
+
+// move the river's weather (not the rain already falling at the ghat, nor the fog, which keeps to the night)
+// by dt minutes, when the launch casts off early or late
+export function shiftWeather(P, dt) {
+  if (!P || !dt) return;
+  for (const e of P.events) {
+    if (e.ghat || e.kind === 'fog') continue;
+    e.a += dt; e.b += dt; e.c += dt; e.d += dt;
+  }
 }
 
 // what the weather office said in the morning. Usually right, not always.
