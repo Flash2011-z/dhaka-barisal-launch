@@ -123,7 +123,9 @@ input[type=range] { width: 100%; height: 36px; accent-color: var(--acc); margin:
 .card p { margin: 0; }
 .sec { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--mut); margin-top: 4px; }
 #routes { display: flex; flex-direction: column; gap: 6px; }
-.route { text-align: left; display: flex; justify-content: space-between; align-items: center; }
+.route { text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.route b { flex: 0 1 auto; min-width: 0; }
+.route small { flex: 1 1 55%; min-width: 0; }
 .route.sel { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc) inset; }
 .route small { color: var(--mut); }
 #picker { display: grid; grid-template-columns: 48px 1fr 48px; gap: 8px; align-items: center; }
@@ -152,10 +154,24 @@ input[type=range] { width: 100%; height: 36px; accent-color: var(--acc); margin:
   #ghatUI { left: auto; right: 12px; transform: none; width: min(42vw, 400px); top: 12px; bottom: auto; max-height: calc(100% - 24px); overflow: auto; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
-  #leftCol { top: calc(64px + env(safe-area-inset-top)); }
+  /* short phone screens: the gauge beside the numbers, so the panel stays clear of the wheel below it */
+  #leftCol { top: calc(64px + env(safe-area-inset-top)); width: 236px; display: grid; grid-template-columns: 96px 1fr; column-gap: 8px; row-gap: 3px; padding: 6px 8px; }
+  #leftCol #roll { width: 96px; height: 56px; grid-row: 1 / span 3; grid-column: 1; }
+  #leftCol #rollLbl { grid-row: 4; grid-column: 1; margin-top: -4px; }
+  #leftCol .stat { grid-column: 2; }
+  #leftCol .stat:nth-of-type(2) { grid-row: 1; } #leftCol .stat:nth-of-type(3) { grid-row: 2 / span 2; } #leftCol .stat:nth-of-type(4) { grid-row: 4; }
+  #toast { max-width: min(46vw, 440px); font-size: 14px; }
+  #departB { position: sticky; bottom: 0; }
   #speedo { top: calc(64px + env(safe-area-inset-top)); right: 90px; }
   #thr button { height: 46px; }
   #ghatUI { left: auto; right: 10px; transform: none; width: min(46vw, 400px); top: 10px; bottom: 10px; overflow: auto; }
+}
+
+/* tall narrow phones: the place name gets two lines instead of being cut off */
+@media (orientation: portrait) and (max-width: 520px) {
+  #place { white-space: normal; font-size: 12px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #race { top: calc(56px + env(safe-area-inset-top)); }
+  #toast { top: calc(74px + env(safe-area-inset-top)); }
 }
 
 /* the ship's wheel */

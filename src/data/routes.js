@@ -7,7 +7,7 @@ export const ROUTES = [
 ];
 
 // Game clock: one real second on the river = this many game minutes.
-export const RIVER_MIN_PER_SEC = 0.42;
+export const RIVER_MIN_PER_SEC = 0.36;   // (0.42 made a clean, full-speed run arrive about 25 min late every time)
 // One real second at the ghat = this many game minutes.
 export const GHAT_MIN_PER_SEC = 1;
 
