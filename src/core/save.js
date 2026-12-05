@@ -22,11 +22,16 @@ try {
 } catch (e) { /* private mode or bad data: start fresh */ }
 
 // Graphics: low (no shadows or effects), medium (shadows and glow), high (adds water reflections).
-// Phones start on medium, weak phones on low; computers on high.
+// The first guess, from what the browser tells us about the device. Auto-adjust fixes it during play.
+//   phones: medium, or low if the phone is weak (4 cores or fewer, or 3 GB of memory or less)
+//   tablets and computers: high, or medium if weak (an old tablet or a cheap laptop)
+// navigator.deviceMemory is only given by Chrome-based browsers (rounded, 8 at most); others count as not weak on it.
 if (!['low', 'medium', 'high'].includes(save.quality)) {
   const small = Math.min(screen.width, screen.height) < 500;
-  const weak = (navigator.hardwareConcurrency || 4) <= 4;
-  save.quality = small ? (weak ? 'low' : 'medium') : 'high';
+  const cores = navigator.hardwareConcurrency || 4;
+  const mem = navigator.deviceMemory || 8;
+  const weak = cores <= 4 || mem <= 3;
+  save.quality = small ? (weak ? 'low' : 'medium') : (weak ? 'medium' : 'high');
 }
 
 export function persist() {
