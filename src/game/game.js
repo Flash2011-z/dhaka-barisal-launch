@@ -54,7 +54,7 @@ export class Game {
     this.camera.layers.enable(1);   // layer 1: wakes and floating things that the water does not reflect
     if (this.high) {
       // reflections in the water, and a soft glow around lights (strongest at night)
-      if (this.quality === 'high') this.mirror = new WaterMirror(0.5);
+      if (this.quality === 'high') { this.mirror = new WaterMirror(0.5); this.mirrorOn = true; }
       const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: this.quality === 'high' ? 4 : 2 });
       this.composer = new EffectComposer(this.renderer, rt);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -394,40 +394,69 @@ export class Game {
   }
 
   // ---------------- per-frame ----------------
-  // Keep the game smooth on slow phones. Only if it stays clearly slow (under 30 fps for a few seconds) does
-  // it step down: first the shadows, then a little resolution, then the glow, then a little more resolution
-  // (never below 70%). When frames are fast again for a while it steps back up. Settings can switch it off.
+  // Keep the game smooth on slow phones. Only if it stays clearly slow (under 28 fps for a few seconds) does
+  // it step down; very slow (under 18 fps) skips a step. The steps depend on the chosen quality (see qLevels):
+  // the water reflection goes first on High, then shadows, then a little resolution, then the glow, then
+  // more resolution. When frames are fast again for a while it steps back up. The level it settles on is
+  // remembered, so the next trip starts there instead of stuttering while it finds it again.
+  // 28, not 30: phones in battery saver run at 30 fps and would otherwise step down on every small dip.
+  // Settings can switch it off.
   adapt(raw) {
     if (this.paused || document.hidden || raw > 0.5) { this.adaptT = 0; this.adaptSum = 0; this.adaptN = 0; return; }
     if (this.state !== 'voyage' && this.state !== 'ghat') { this.adaptGrace = 6; return; }
     if (this.noAdapt || save.autoQ === false) { if (this.qLevel) this.setLevel(0); return; }
     // the first seconds of a trip are busy (loading shaders, building the ghat): do not judge them
-    if ((this.adaptGrace ?? 6) > 0) { this.adaptGrace = (this.adaptGrace ?? 6) - raw; return; }
+    if ((this.adaptGrace ?? 6) > 0) {
+      this.adaptGrace = (this.adaptGrace ?? 6) - raw;
+      // start from the level this phone settled on last time
+      const start = Math.min(save.qStart?.[this.quality] || 0, this.qLevels().length - 1);
+      if (!this.qStarted) { this.qStarted = true; if (start !== this.qLevel) this.setLevel(start); }
+      return;
+    }
     this.adaptT = (this.adaptT || 0) + raw; this.adaptSum = (this.adaptSum || 0) + raw; this.adaptN = (this.adaptN || 0) + 1;
     if (this.adaptT < 3) return;
     const fps = this.adaptN / this.adaptSum;
     this.adaptT = this.adaptSum = this.adaptN = 0;
     this.upCD = Math.max(0, (this.upCD || 0) - 3);
-    if (fps < 30 && this.qLevel < this.qLevels().length - 1) {
+    const top = this.qLevels().length - 1;
+    if (fps < 28 && this.qLevel < top) {
       // if we had just stepped up and it was too much, stay at this level for a minute
       if (this.justUp) this.upCD = 60;
       this.justUp = false;
-      this.setLevel(this.qLevel + 1);
+      this.fastT = 0;
+      this.setLevel(Math.min(top, this.qLevel + (fps < 18 ? 2 : 1)));
+      this.rememberLevel();
     } else if (fps > 50) {
       this.fastT = (this.fastT || 0) + 3;
-      if (this.fastT >= 9 && this.qLevel > 0 && this.upCD <= 0) { this.fastT = 0; this.justUp = true; this.setLevel(this.qLevel - 1); }
+      if (this.fastT >= 9 && this.qLevel > 0 && this.upCD <= 0) { this.fastT = 0; this.justUp = true; this.setLevel(this.qLevel - 1); this.rememberLevel(); }
     } else { this.fastT = 0; this.justUp = false; }
   }
 
-  // the steps, from the chosen quality down
+  rememberLevel() {
+    save.qStart = { ...(save.qStart || {}), [this.quality]: this.qLevel };
+    persist();
+  }
+
+  // the steps, from the chosen quality down. Each step must save something on this quality:
+  // Low has no shadows, glow or reflection, so it only steps down the resolution.
   qLevels() {
-    return [
-      { res: 1, shadows: true, bloom: true },
-      { res: 1, shadows: false, bloom: true },
-      { res: 0.85, shadows: false, bloom: true },
-      { res: 0.85, shadows: false, bloom: false },
-      { res: 0.7, shadows: false, bloom: false }
+    if (this.quality === 'low') {
+      return [
+        { res: 1, shadows: false, bloom: false, mirror: false },
+        { res: 0.85, shadows: false, bloom: false, mirror: false },
+        { res: 0.7, shadows: false, bloom: false, mirror: false }
+      ];
+    }
+    const L = [
+      { res: 1, shadows: true, bloom: true, mirror: true },
+      // the reflection draws the whole scene a second time: the biggest single saving
+      { res: 1, shadows: true, bloom: true, mirror: false },
+      { res: 1, shadows: false, bloom: true, mirror: false },
+      { res: 0.85, shadows: false, bloom: true, mirror: false },
+      { res: 0.85, shadows: false, bloom: false, mirror: false },
+      { res: 0.7, shadows: false, bloom: false, mirror: false }
     ];
+    return this.mirror ? L : L.slice(1);
   }
 
   setLevel(i) {
@@ -436,6 +465,8 @@ export class Game {
     const sh = this.high && L.shadows;
     if (this.sky.sun.castShadow !== sh) { this.sky.sun.castShadow = sh; this.renderer.shadowMap.enabled = sh; }
     if (this.bloom) this.bloom.enabled = L.bloom;
+    this.mirrorOn = !!(this.mirror && L.mirror);
+    if (!this.mirrorOn) this.water.userData.uniforms.uReflOn.value = 0;
     if (this.resScale !== L.res) { this.resScale = L.res; this.applyRes(); }
   }
 
@@ -461,7 +492,7 @@ export class Game {
       this.updateWorld(dt);
       this.hud.tick(dt);
     }
-    if (this.mirror) this.mirror.render(this.renderer, this.scene, this.camera, this.water);
+    if (this.mirrorOn) this.mirror.render(this.renderer, this.scene, this.camera, this.water);
     if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
     if (!this.shown) { this.shown = true; show('loading', false); }
@@ -475,7 +506,7 @@ export class Game {
       if (this.fpsT > 0.5) {
         const el = $('fps');
         el.classList.remove('hide');
-        el.textContent = `${Math.round(this.fpsN / this.fpsT)} fps · ${t(save.autoQ === false ? 'fpsFixed' : 'fpsAuto')} ${this.qLevel ? this.qLevel + '/4' : t('fpsFull')}${this.resScale < 1 ? ' · ' + Math.round(this.resScale * 100) + '%' : ''}${this.high && !this.sky.sun.castShadow ? ' · ' + t('fpsNoSh') : ''}`;
+        el.textContent = `${Math.round(this.fpsN / this.fpsT)} fps · ${t(save.autoQ === false ? 'fpsFixed' : 'fpsAuto')} ${this.qLevel ? this.qLevel + '/' + (this.qLevels().length - 1) : t('fpsFull')}${this.resScale < 1 ? ' · ' + Math.round(this.resScale * 100) + '%' : ''}${this.high && !this.sky.sun.castShadow ? ' · ' + t('fpsNoSh') : ''}${this.mirror && !this.mirrorOn ? ' · ' + t('fpsNoRefl') : ''}`;
         this.fpsN = 0; this.fpsT = 0;
       }
     } else $('fps')?.classList.add('hide');
