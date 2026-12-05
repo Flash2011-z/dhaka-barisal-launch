@@ -1005,7 +1005,7 @@ function buildDecks3D(spec, body, ctx) {
     const box = new THREE.Mesh(new THREE.BoxGeometry(wB, BAND, LB), [bandM[0], bandM[1], topM, underM, white, white]);
     box.position.set(0, yb + BAND / 2, zcB + LB / 2);
     body.add(box);
-    const ft = (spec.fronts && spec.fronts[i]) || (!spec.style ? (isTop ? [spec.bn, spec.stripe] : i === 0 ? [ROUTE_BN, spec.stripe] : null) : null);
+    const ft = (spec.fronts && spec.fronts[i]) || (!spec.style ? (isTop ? [spec.bn, spec.stripe] : i === 0 ? [spec.routeBoard || ROUTE_BN, spec.stripe] : null) : null);
     const boardM = frontBoard(spec, ft ? ft[0] : '', ft ? ft[1] : '#000', Math.PI * rB, BAND);
     emissiveMats.push(boardM);
     const fcyl = new THREE.Mesh(new THREE.CylinderGeometry(rB, rB, BAND, 40, 1, false, Math.PI / 2, Math.PI), [boardM, topM, underM]);
@@ -1103,7 +1103,7 @@ export function buildLaunch(spec, opts = {}) {
   const kinds = [];
   for (let i = 0; i < spec.decks; i++) kinds.push(i === 0 ? 'main' : i === spec.decks - 1 ? 'top' : 'arch');
   const decks = [];
-  const frontRoute = deckFront(spec, 'route', ROUTE_BN);
+  const frontRoute = deckFront(spec, 'route', spec.routeBoard || ROUTE_BN);
   const frontName = deckFront(spec, 'name', spec.name);
   const frontRouteM = emissiveMat(frontRoute), frontNameM = emissiveMat(frontName);
   emissiveMats.push(frontRouteM, frontNameM);
