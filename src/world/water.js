@@ -97,6 +97,9 @@ export function buildWater(quality, anisotropy = 1) {
     uSpotPos: { value: new THREE.Vector3() },
     uSpotDir: { value: new THREE.Vector3(0, -1, 0) },
     uSpotI: { value: 0 },
+    // the middle of the sun's shadow area (it follows your launch), and how far out it reaches (m)
+    uShadowC: { value: new THREE.Vector2() },
+    uShadowR: { value: 110 },
     // the lit launches nearest the camera, for the reflections of their lights (see launchLights below)
     uLA: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) },
     uLB: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) },
@@ -139,6 +142,7 @@ export function buildWater(quality, anisotropy = 1) {
       uniform float uTime; uniform float uWave; uniform float uNight; uniform float uReflOn;
       uniform vec3 uSunDir; uniform vec3 uMoonDir; uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform vec3 uDeep; uniform vec3 uShallow;
       uniform vec3 uSpotPos; uniform vec3 uSpotDir; uniform float uSpotI;
+      uniform vec2 uShadowC; uniform float uShadowR;
       uniform sampler2D uRefl; uniform sampler2D uRip;
       uniform vec2 uFlow; uniform float uDrift; uniform vec3 uZenith;
       uniform vec4 uShip[2]; uniform vec4 uShipB[2];
@@ -153,7 +157,11 @@ export function buildWater(quality, anisotropy = 1) {
         vec2 d = p - S.xy;
         float x = -dot(d, fw) - B.y * 0.45;        // metres astern of the stern
         float y = abs(dot(d, rt));
-        if (x < -B.y || x > 520.0) return vec2(0.0);
+        // the bow is 0.55 lengths ahead of this point: nothing before it, and the waves rise smoothly at the
+        // stem (a hard edge here drew a straight line across the water ahead of the launch)
+        float bow = -0.55 * B.y;
+        if (x < bow - 12.0 || x > 520.0) return vec2(0.0);
+        float ahead = smoothstep(bow - 10.0, bow + 2.0, x);
         float xa = max(x, 0.0) + 4.0;
         if (y > xa * 0.42 + B.x + 28.0) return vec2(0.0);   // outside the V: nothing to do
         float k = 9.81 / (sp * sp);                // wavenumber of waves that keep pace with the hull
@@ -171,7 +179,7 @@ export function buildWater(quality, anisotropy = 1) {
         float h = (div + tr) * fade * min(1.6, sp * 0.18) + hull * min(1.0, sp / 8.0);
         // the propeller wash: churned, then a long smooth strip that slowly closes up
         float strip = smoothstep(B.x * (1.0 + xa / 120.0) + 2.0, 0.0, y) * smoothstep(-2.0, 6.0, x) * smoothstep(420.0, 40.0, x) * min(1.0, sp / 4.0);
-        return vec2(h, strip);
+        return vec2(h, strip) * ahead;
       }
       uniform vec4 uLA[4]; uniform vec4 uLB[4]; uniform vec4 uLD[4]; uniform vec3 uLC[12];
       varying vec3 vW;
@@ -273,7 +281,10 @@ export function buildWater(quality, anisotropy = 1) {
         // full ripple slope would make the water far too mirror-like
         float ndvF = max(dot(normalize(vec3(-g.x * 0.45, 1.0, -g.y * 0.45)), v), 0.0);
         float fres = 0.02 + 0.98 * pow(1.0 - ndvF, 5.0);
-        float shadow = getShadowMask();
+        // fade the shadows out before the edge of the shadow area: past it the water is never shaded, and
+        // the change drew a straight line across the river that followed the launch
+        float sEdge = length(vW.xz - uShadowC) / uShadowR;
+        float shadow = mix(getShadowMask(), 1.0, smoothstep(0.6, 0.92, sEdge));
         // body colour: silty, lighter on the wave faces turned to the light (sunlight scattered by the silt)
         float sunUp = smoothstep(-0.05, 0.25, uSunDir.y);
         vec3 base = mix(uDeep, uShallow, clamp(0.45 + g.x * 1.6 + g.y * 1.0, 0.0, 1.0));

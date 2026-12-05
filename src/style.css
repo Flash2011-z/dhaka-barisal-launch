@@ -53,6 +53,8 @@ button:disabled { opacity: 0.45; cursor: default; }
   position: absolute; top: calc(66px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
   max-width: min(92vw, 560px); background: var(--panel); border-radius: 12px; padding: 8px 14px;
   font-size: 15px; line-height: 1.35; text-align: center; opacity: 0; transition: opacity .25s;
+  z-index: 5;   /* above the gauges on a narrow phone, so a long message is never cut off behind them */
+  pointer-events: none;
 }
 #toast.on { opacity: 1; }
 #toast.warn { background: rgba(160, 30, 20, .88); font-weight: 700; }

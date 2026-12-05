@@ -177,6 +177,7 @@ export class SkySystem {
     const f = new THREE.Vector3(snap(focus.x), 0, snap(focus.z));
     this.sun.position.copy(f).addScaledVector(this.sunDir, 400);
     this.sun.target.position.copy(f);
+    if (water) { const u = water.userData.uniforms; u.uShadowC.value.set(f.x, f.z); u.uShadowR.value = this.sun.shadow.camera.right; }
     this.sun.intensity = THREE.MathUtils.clamp(elev / 10, 0, 1) * 3.1;
     this.sun.color.copy(mix(new THREE.Color('#fff3df'), new THREE.Color('#ff9a52'), golden));
     if (elev < 0) {
