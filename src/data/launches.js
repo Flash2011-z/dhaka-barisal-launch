@@ -99,19 +99,73 @@ export const LAUNCHES = [
     len: 58, beam: 10.5, decks: 3, capacity: 650,
     speed: 0.96, turn: 1.12, stab: 0.9,
     hull: '#faf8f2', band: '#d9c2c2', boot: '#7c1c2a', bottom: '#191919', stripe: '#9c1f3a', stripe2: '#2a62b8', roof: '#9c1f3a', funnel: '#2a62b8'
+  },
+  // ---- Dhaka to Bhola launches ----
+  // Real launches on the Sadarghat to Bhola (Ilisha) timetable: the morning sailings (Doel Pakhi-1 at 07:00,
+  // Karnafuli-14 at 09:00) and the evening and night ones (Tasrif-1 and -2, Karnafuli-11, Farhan, Surovi-8,
+  // Al Walid-9). Mid-sized three-deckers, between the Chandpur launches and the big Barisal ones.
+  // Sizes and colours are first guesses: send photos and they can be matched exactly.
+  {
+    id: 'karnafuli14', name: 'KARNAFULI-14', bn: 'কর্ণফুলী-১৪',
+    len: 74, beam: 12.5, decks: 3, capacity: 950,
+    speed: 1.04, turn: 1.0, stab: 1.0,
+    hull: '#f7f7f3', band: '#c9d6e6', boot: '#1c3f7a', bottom: '#161616', stripe: '#1d4f9c', stripe2: '#d2232a', roof: '#1d4f9c', funnel: '#d2232a'
+  },
+  {
+    id: 'karnafuli11', name: 'KARNAFULI-11', bn: 'কর্ণফুলী-১১',
+    len: 72, beam: 12.5, decks: 3, capacity: 900,
+    speed: 1.0, turn: 1.02, stab: 1.02,
+    hull: '#f8f8f4', band: '#d6dbe8', boot: '#2a2f6e', bottom: '#151515', stripe: '#2c3d94', stripe2: '#f0a81c', roof: '#2c3d94', funnel: '#f0a81c'
+  },
+  {
+    id: 'tasrif1', name: 'TASRIF-1', bn: 'তাসরিফ-১',
+    len: 70, beam: 12, decks: 3, capacity: 900,
+    speed: 1.05, turn: 1.06, stab: 0.94,
+    hull: '#f6f7f2', band: '#cfe3d2', boot: '#0f5f3a', bottom: '#141414', stripe: '#13874b', stripe2: '#e23b2e', roof: '#13874b', funnel: '#e23b2e'
+  },
+  {
+    id: 'tasrif2', name: 'TASRIF-2', bn: 'তাসরিফ-২',
+    len: 68, beam: 12, decks: 3, capacity: 850,
+    speed: 1.03, turn: 1.08, stab: 0.93,
+    hull: '#f6f7f2', band: '#d9e8d0', boot: '#22603a', bottom: '#141414', stripe: '#1e9a5a', stripe2: '#f2c200', roof: '#1e9a5a', funnel: '#f2c200'
+  },
+  {
+    id: 'doelpakhi1', name: 'DOEL PAKHI-1', bn: 'দোয়েল পাখি-১',
+    len: 64, beam: 11, decks: 3, capacity: 750,
+    speed: 1.07, turn: 1.12, stab: 0.89,
+    hull: '#fbfbf7', band: '#e2d6ef', boot: '#3b2468', bottom: '#151515', stripe: '#4a2c8a', stripe2: '#ff8a1c', roof: '#4a2c8a', funnel: '#ff8a1c'
+  },
+  {
+    id: 'farhan4', name: 'FARHAN-4', bn: 'ফারহান-৪',
+    len: 72, beam: 12.5, decks: 3, capacity: 900,
+    speed: 0.99, turn: 0.98, stab: 1.05,
+    hull: '#f5f4ee', band: '#efd6cf', boot: '#7a1d14', bottom: '#181818', stripe: '#b3261e', stripe2: '#1b8fa3', roof: '#b3261e', funnel: '#1b8fa3'
+  },
+  {
+    id: 'surovi8', name: 'SUROVI-8', bn: 'সুরভী-৮',
+    len: 76, beam: 13, decks: 3, capacity: 1000,
+    speed: 0.97, turn: 0.92, stab: 1.1,
+    hull: '#ffffff', band: '#f3e3b8', boot: '#5c3a12', bottom: '#191919', stripe: '#d98e04', stripe2: '#0a6e8a', roof: '#d98e04', funnel: '#0a6e8a'
+  },
+  {
+    id: 'alwalid9', name: 'AL WALID-9', bn: 'আল-ওয়ালীদ-৯',
+    len: 66, beam: 11.5, decks: 3, capacity: 800,
+    speed: 1.01, turn: 1.05, stab: 0.96,
+    hull: '#f7f6f1', band: '#cde4e4', boot: '#0e4f57', bottom: '#151515', stripe: '#0f7f8a', stripe2: '#c8102e', roof: '#0f7f8a', funnel: '#c8102e'
   }
 ];
-
 // Which launches run which route. A launch only appears on its own route: as the player's choice,
 // as the rival, and moored at the ghats.
 //   barisal    Sadarghat to Barisal overnight, calling at Chandpur on the way (on the Barisal timetable)
 //   chandpur   Sadarghat to Chandpur, the day launches that end at Chandpur and lie at its ghat
+//   bhola      Sadarghat to Bhola (Ilisha), past Chandpur without calling, and lying at Ilisha ghat
 export const FLEETS = {
   barisal: ['mkhan7', 'sundarban16', 'adventure9', 'parabat12', 'kirtonkhola10', 'sundarban11'],
-  chandpur: ['sonartori1', 'eagle7', 'rafrafa2', 'imamhasan5', 'moyur7', 'meghnarani']
+  chandpur: ['sonartori1', 'eagle7', 'rafrafa2', 'imamhasan5', 'moyur7', 'meghnarani'],
+  bhola: ['tasrif1', 'karnafuli14', 'karnafuli11', 'doelpakhi1', 'farhan4', 'surovi8', 'alwalid9', 'tasrif2']
 };
 // the board on the front of the lowest deck says the launch's own route
-const BOARDS = { barisal: 'ঢাকা - বরিশাল - ঢাকা', chandpur: 'ঢাকা - চাঁদপুর - ঢাকা' };
+const BOARDS = { barisal: 'ঢাকা - বরিশাল - ঢাকা', chandpur: 'ঢাকা - চাঁদপুর - ঢাকা', bhola: 'ঢাকা - ভোলা - ঢাকা' };
 for (const [f, ids] of Object.entries(FLEETS)) for (const id of ids) {
   const l = LAUNCHES.find((x) => x.id === id);
   if (l) { l.fleet = f; l.routeBoard = BOARDS[f]; }

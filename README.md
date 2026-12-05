@@ -40,7 +40,9 @@ Sadarghat → Postogola Bridge → Fatullah → Pagla → Dhaleshwari → Muktar
 
 On the way you pass Ahsan Manzil, Lalkuthi, the Keraniganj dockyards, Idrakpur Fort, Boro Station Molehead and Ilish Chattar. Babubazar Bridge is behind you at the start. The river is shortened for the game (7.2 km, about 9 to 10 minutes at full speed), so distances are not to scale. Places, bridges and landmarks are listed in `src/data/routes.js`.
 
-**Chandpur → Barisal** (open from the start; pick it in the route menu): the night leg. You leave Chandpur at 01:30, pass Boro Station Molehead, go down the wide lower Meghna past Haimchar, Hizla and Mehendiganj, through the Kalabadar, and up the Kirtankhola past Charkaua to the Barisal river port on the right bank, arriving around first light. The Fajr azan comes before dawn.
+**Dhaka → Barisal (via Chandpur)** (open from the start; pick it in the route menu): the overnight voyage. Sadarghat at night, past Chandpur around midnight, then down the wide lower Meghna past Haimchar, Hizla and Mehendiganj, through the Kalabadar, and up the Kirtankhola past Charkaua to the Barisal river port on the right bank, arriving around first light. The Fajr azan comes before dawn.
+
+**Dhaka → Bhola (Ilisha)** (open from the start): the morning launch, as Karnafuli-14 runs it. Leave Sadarghat at 09:00, follow the Chandpur route down the Buriganga, Dhaleshwari and Meghna, and sail past Chandpur ghat around noon (the Zuhr azan comes from the bank). Below Harina ferry ghat the Barisal launches bear off west; you keep straight down the open lower Meghna past Haimchar, the chars of Nilkamal and Char Bhairabi, with Hizla far to the west and the Lakshmipur shore to the east, to Ilisha launch ghat on the Bhola shore in the late afternoon. The river shape is the mapped launch track (119 km, OpenStreetMap data via Overture Maps), squeezed into 11.8 km. The launches are real Dhaka–Bhola ones (Tasrif-1 and -2, Karnafuli-14 and -11, Doel Pakhi-1, Farhan-4, Surovi-8, Al Walid-9); their colours and sizes are guesses until there are photos.
 
 ## Graphics settings
 
@@ -57,7 +59,7 @@ If the game stutters, go one level down. Low and Medium also see less far into t
 | Folder / file | What it holds |
 |---|---|
 | `src/data/launches.js` | The launches: names, colours, size, capacity, speed, turning, stability. M Khan-7 and Adventure-9 are copied from photos (`style`: openings, stripes, lattice, curtains, lettering, pillars, signs, logo). The player's and the rival's launch are built in full 3D (`buildDecks3D` in `src/ships/launchBuilder.js`: walls with real openings, walkways, railings, cabins, balconies, passengers); launches moored at the ghats use the lighter painted version |
-| `src/data/routes.js` | The routes and their legs (Sadarghat → Chandpur, Chandpur → Barisal): length, river shape, ghats at each end, sandbars, traffic, fares, timetable |
+| `src/data/routes.js` | The routes and their legs (Sadarghat → Chandpur, Chandpur → Barisal, Chandpur → Ilisha; the long voyages join them): length, river shape, ghats at each end, sandbars, traffic, fares, timetable |
 | `src/data/text.js` | Every word in English and Bangla |
 | `src/ships/launchBuilder.js` | Builds a 3D launch from code (hull, decks, cabins, lights, flag) |
 | `src/ships/physics.js` | How the launch moves and rolls; overloading weakens stability here |
