@@ -3,7 +3,7 @@
 
 export const ROUTES = [
   { id: 'chandpur', legs: ['sad_cha'], unlock: 0 },
-  { id: 'barisal', legs: ['cha_bar'], unlock: 300000 }
+  { id: 'barisal', legs: ['cha_bar'], unlock: 0 }
 ];
 
 // Game clock: one real second on the river = this many game minutes.

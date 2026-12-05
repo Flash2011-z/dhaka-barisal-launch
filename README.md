@@ -40,7 +40,7 @@ Sadarghat → Postogola Bridge → Fatullah → Pagla → Dhaleshwari → Muktar
 
 On the way you pass Ahsan Manzil, Lalkuthi, the Keraniganj dockyards, Idrakpur Fort, Boro Station Molehead and Ilish Chattar. Babubazar Bridge is behind you at the start. The river is shortened for the game (7.2 km, about 9 to 10 minutes at full speed), so distances are not to scale. Places, bridges and landmarks are listed in `src/data/routes.js`.
 
-**Chandpur → Barisal** (unlocks for ৳3,00,000 from the company bank; tap the route in the menu once you have enough): the night leg. You leave Chandpur at 01:30, pass Boro Station Molehead, go down the wide lower Meghna past Haimchar, Hizla and Mehendiganj, through the Kalabadar, and up the Kirtankhola past Charkaua to the Barisal river port on the right bank, arriving around first light. The Fajr azan comes before dawn. For testing, open the game with `?route=barisal` at the end of the address to play it while it is still locked.
+**Chandpur → Barisal** (open from the start; pick it in the route menu): the night leg. You leave Chandpur at 01:30, pass Boro Station Molehead, go down the wide lower Meghna past Haimchar, Hizla and Mehendiganj, through the Kalabadar, and up the Kirtankhola past Charkaua to the Barisal river port on the right bank, arriving around first light. The Fajr azan comes before dawn.
 
 ## Graphics settings
 
