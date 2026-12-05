@@ -3,7 +3,7 @@
 
 export const ROUTES = [
   { id: 'chandpur', legs: ['sad_cha'], unlock: 0 },
-  { id: 'barisal', legs: [], unlock: 300000, soon: true }
+  { id: 'barisal', legs: ['cha_bar'], unlock: 300000 }
 ];
 
 // Game clock: one real second on the river = this many game minutes.
@@ -24,10 +24,17 @@ export const LEGS = {
     crowd: 1900,              // passengers who turn up before the scheduled departure
     lateCrowd: 22,            // passengers per game minute after it
     rival: 'adventure9',
+    // the ghats at each end. side: the bank (defaults to pierSide). slots: where the other launches lie nose-in at the start.
+    origin: { en: 'SADARGHAT', bn: 'সদরঘাট', len: 420, big: true, crowd: 520, seed: 3, slots: [7, -10, -27, -44, -61, -78, -95, -112, 75, 92, 109, 186, 203] },
+    dest: { en: 'CHANDPUR', bn: 'চাঁদপুর', len: 260, big: false, crowd: 280, seed: 8 },
+    km: 105,                  // the real trip, for the distance shown on screen
+    smog: 1700,               // metres of Dhaka smog from the start
+    // words that belong to this leg (keys in text.js)
+    text: { ghat: 'g_title', calls: ['k1', 'k2', 'k3', 'k4'], dock: 'w_dock', docked: 'w_docked', result: 'res_title', current: 'w_current' },
     // river shape: width in metres along the leg (0..1), and the bends
     width: [[0, 380], [0.1, 330], [0.22, 270], [0.45, 330], [0.6, 520], [1, 600]],   // wide at Sadarghat, where launches lie nose-in
     bends: [[170, 3400, 0], [80, 1900, 1.7], [22, 900, 0.6]],   // [amplitude, wavelength, phase]. Long, gentle bends like the real rivers.
-    zones: [[0.37, 'z_bur'], [0.57, 'z_dhal'], [1.01, 'z_meg']],
+    zones: [[0.37, 'z_bur'], [0.57, 'z_dhal', 'w_dhal'], [1.01, 'z_meg', 'w_meghna']],   // [until, name, message on entering]
     waves: [[0, 0.15], [0.55, 0.3], [0.65, 0.8], [1, 1]],     // how rough the water is along the leg
     chars: [
       { at: 0.5, side: -0.42, len: 260, wid: 70 },
@@ -83,6 +90,74 @@ export const LEGS = {
       { kind: 'powerline', at: 0.615, side: 0, en: '', bn: '' },
       { kind: 'molehead', at: 1.0, side: -1, back: 0, offS: 300, en: 'Boro Station Molehead', bn: 'বড় স্টেশন মোলহেড', sub_en: 'Where the Padma meets the Meghna', sub_bn: 'যেখানে পদ্মা আর মেঘনা মেশে' },
       { kind: 'ilish', at: 1.0, side: -1, back: 70, offS: 120, en: 'Ilish Chattar', bn: 'ইলিশ চত্বর', sub_en: 'Chandpur, the city of hilsa', sub_bn: 'ইলিশের বাড়ি চাঁদপুর' }
+    ]
+  },
+
+  // Chandpur to Barisal: the night leg. Down the wide lower Meghna past Haimchar, Hizla and Mehendiganj,
+  // through the Kalabadar, then up to Barisal on the Kirtankhola at first light.
+  // IMPORTANT: the order of places, the banks they sit on and the timings are first guesses. Check with someone who travels the route.
+  cha_bar: {
+    id: 'cha_bar',
+    from: 'cha',
+    to: 'bar',
+    length: 7600,
+    departHour: 1.5,          // 01:30: the Dhaka launches call at Chandpur around midnight and reach Barisal around dawn
+    ghatLead: 30,
+    fareBase: 250,
+    fareMin: 170, fareMax: 400,
+    crowd: 1300,              // fewer people board in the middle of the night
+    lateCrowd: 12,
+    rival: 'adventure9',
+    origin: { en: 'CHANDPUR', bn: 'চাঁদপুর', len: 320, big: false, crowd: 220, seed: 8, slots: [-10, -27, -44, -61, -78, -95, 75, 92, 109], side: -1 },
+    dest: { en: 'BARISAL', bn: 'বরিশাল', len: 320, big: true, crowd: 360, seed: 11, side: 1 },   // Barisal river port: the right bank of the Kirtankhola
+    km: 115,
+    board: 'ঢাকা - বরিশাল - ঢাকা',   // the route board on the front of the launches
+    smog: 0,
+    text: { ghat: 'g_title_cb', calls: ['k1_cb', 'k2_cb', 'k3', 'k4_cb'], dock: 'w_dock_cb', docked: 'w_docked_cb', result: 'res_title_cb', current: 'w_current_cb' },
+    night: true,              // starts in the dark: no sunset message; a message at first light instead
+    azanAt: 4.9 * 60,         // the Fajr azan, just before dawn
+    azanText: 'w_azan_cb',
+    // the Meghna is huge and rough; the Kalabadar and the Kirtankhola are narrower and calmer
+    width: [[0, 520], [0.08, 700], [0.45, 760], [0.55, 520], [0.62, 420], [0.8, 380], [1, 360]],
+    bends: [[200, 3800, 0.4], [90, 2100, 2.1], [25, 900, 1.2]],
+    zones: [[0.56, 'z_meg'], [0.78, 'z_kal', 'w_kal'], [1.01, 'z_kir', 'w_kir']],
+    waves: [[0, 0.7], [0.12, 1], [0.48, 1], [0.6, 0.45], [0.8, 0.25], [1, 0.15]],
+    current: [[0, 0.95], [0.5, 0.95], [0.62, 0.55], [1, 0.4]],   // m/s down the middle; slack near the banks
+    // water colour from start to end: silty brown Meghna to the darker Kirtankhola
+    water: { deep: ['#4d4535', '#33382c'], shallow: ['#7d6f52', '#55583f'] },
+    chars: [
+      { at: 0.22, side: 0.38, len: 380, wid: 100 },
+      { at: 0.4, side: -0.35, len: 300, wid: 80 },
+      { at: 0.53, side: 0.3, len: 240, wid: 70 },
+      { at: 0.7, side: -0.3, len: 180, wid: 50 }
+    ],
+    headOnAt: 0.36,
+    traffic: { bulk: 10, boat: 14 },
+    pierSide: -1,
+    dueMinutes: 250,
+    places: [
+      { at: 0.0, en: 'Chandpur', bn: 'চাঁদপুর' },
+      { at: 0.16, side: -1, en: 'Haimchar', bn: 'হাইমচর', sign: true, ghat: true },
+      { at: 0.27, side: -1, en: 'Lower Meghna', bn: 'নিম্ন মেঘনা' },
+      { at: 0.34, side: 1, en: 'Hizla', bn: 'হিজলা', sign: true, ghat: true },
+      { at: 0.47, side: 1, en: 'Mehendiganj', bn: 'মেহেন্দিগঞ্জ', sign: true, ghat: true },
+      { at: 0.6, side: 1, en: 'Kalabadar', bn: 'কালাবদর' },
+      { at: 0.8, side: -1, en: 'Kirtankhola', bn: 'কীর্তনখোলা' },
+      { at: 0.9, side: -1, en: 'Charkaua', bn: 'চরকাউয়া', sign: true, ghat: true },
+      { at: 0.97, en: 'Barisal', bn: 'বরিশাল' }
+    ],
+    towns: [
+      { from: -0.15, to: 0.05, side: -1, minH: 3, maxH: 17, dens: 0.62, depth: 230, kind: 'chandpur', trees: 0.3 },   // Chandpur behind you
+      { from: 0.15, to: 0.17, side: -1, minH: 3, maxH: 9, dens: 0.3, depth: 90, trees: 0.3 },      // Haimchar
+      { from: 0.33, to: 0.35, side: 1, minH: 3, maxH: 9, dens: 0.3, depth: 90, trees: 0.3 },       // Hizla
+      { from: 0.455, to: 0.49, side: 1, minH: 3, maxH: 12, dens: 0.38, depth: 120, trees: 0.25 },  // Mehendiganj
+      { from: 0.885, to: 0.915, side: -1, minH: 3, maxH: 10, dens: 0.35, depth: 100, trees: 0.3 }, // Charkaua
+      { from: 0.9, to: 1.15, side: 1, minH: 5, maxH: 28, dens: 0.72, depth: 260, kind: 'barisal', trees: 0.2 }   // Barisal city
+    ],
+    bridges: [],
+    landmarks: [
+      { kind: 'ilish', at: 0, side: -1, back: 70, offS: 75, en: '', bn: '' },
+      { kind: 'molehead', at: 0.001, side: -1, back: 0, offS: 255, en: 'Boro Station Molehead', bn: 'বড় স্টেশন মোলহেড', sub_en: 'Where the Padma meets the Meghna', sub_bn: 'যেখানে পদ্মা আর মেঘনা মেশে' }
     ]
   }
 };

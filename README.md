@@ -40,6 +40,8 @@ Sadarghat → Postogola Bridge → Fatullah → Pagla → Dhaleshwari → Muktar
 
 On the way you pass Ahsan Manzil, Lalkuthi, the Keraniganj dockyards, Idrakpur Fort, Boro Station Molehead and Ilish Chattar. Babubazar Bridge is behind you at the start. The river is shortened for the game (7.2 km, about 9 to 10 minutes at full speed), so distances are not to scale. Places, bridges and landmarks are listed in `src/data/routes.js`.
 
+**Chandpur → Barisal** (unlocks for ৳3,00,000 from the company bank; tap the route in the menu once you have enough): the night leg. You leave Chandpur at 01:30, pass Boro Station Molehead, go down the wide lower Meghna past Haimchar, Hizla and Mehendiganj, through the Kalabadar, and up the Kirtankhola past Charkaua to the Barisal river port on the right bank, arriving around first light. The Fajr azan comes before dawn. For testing, open the game with `?route=barisal` at the end of the address to play it while it is still locked.
+
 ## Graphics settings
 
 The menu has three graphics levels:
@@ -55,7 +57,7 @@ If the game stutters, go one level down. Low and Medium also see less far into t
 | Folder / file | What it holds |
 |---|---|
 | `src/data/launches.js` | The launches: names, colours, size, capacity, speed, turning, stability. M Khan-7 and Adventure-9 are copied from photos (`style`: openings, stripes, lattice, curtains, lettering, pillars, signs, logo). The player's and the rival's launch are built in full 3D (`buildDecks3D` in `src/ships/launchBuilder.js`: walls with real openings, walkways, railings, cabins, balconies, passengers); launches moored at the ghats use the lighter painted version |
-| `src/data/routes.js` | The route leg: length, river shape, sandbars, traffic, fares, timetable |
+| `src/data/routes.js` | The routes and their legs (Sadarghat → Chandpur, Chandpur → Barisal): length, river shape, ghats at each end, sandbars, traffic, fares, timetable |
 | `src/data/text.js` | Every word in English and Bangla |
 | `src/ships/launchBuilder.js` | Builds a 3D launch from code (hull, decks, cabins, lights, flag) |
 | `src/ships/physics.js` | How the launch moves and rolls; overloading weakens stability here |

@@ -17,7 +17,9 @@ const DECK_H = 2.8;
 const MAIN_DECK_Y = 2.35;   // low freeboard, as on the real launches: the first deck is not far above the water
 const CLOTHES = ['#d94f4f', '#4f8fd9', '#e0c050', '#6fbf73', '#c47bd1', '#f2f0e8', '#e58a3a', '#2f2f3a', '#9b2d5a', '#3a7d7a'];
 const SKIN = ['#8d5a3b', '#6e4428', '#a8714a', '#5b3a24'];
-const ROUTE_BN = 'ঢাকা - চাঁদপুর - ঢাকা';
+let ROUTE_BN = 'ঢাকা - চাঁদপুর - ঢাকা';
+// the route board follows the leg being played (set before the launches are built)
+export function setRouteBoard(text) { if (text) ROUTE_BN = text; }
 
 function rnd(seed) {
   let s = seed >>> 0;
