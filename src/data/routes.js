@@ -362,7 +362,7 @@ LEGS.sad_bar = joinLegs('sad_bar', ['sad_cha', 'cha_bar'], {
 ROUTES.push({ id: 'dhaka_barisal', legs: ['sad_bar'], unlock: 0 });
 
 // Dhaka to Bhola via Chandpur: the morning launch. Out of Sadarghat at 09:00, down the Buriganga, the
-// Dhaleshwari and the Meghna, past Chandpur around noon (the Zuhr azan from the bank), then down the open
+// Dhaleshwari and the Meghna, past Chandpur around noon (the Dhuhr azan from the bank), then down the open
 // lower Meghna to Ilisha launch ghat on Bhola in the late afternoon. 119 km on the mapped launch route.
 // IMPORTANT: the timetable and fare are first guesses from published timetables (Karnafuli-14 leaves Sadarghat
 // for Ilisha at 09:00; deck fare about ৳300). Check with someone who travels the route.
@@ -377,8 +377,6 @@ LEGS.sad_bho = joinLegs('sad_bho', ['sad_cha', 'cha_bho'], {
   fleet: 'bhola',           // only the Bhola launches: the Chandpur ones lie at Chandpur as you pass
   rival: 'karnafuli14',
   board: 'ঢাকা - ভোলা - ঢাকা',
-  azanAt: 12 * 60 + 5,      // the Zuhr azan, around Chandpur
-  azanText: 'w_azan_zuhr',
   traffic: { bulk: 10, boat: 16 },
   text: { ghat: 'g_title_dbh', calls: ['k1_bh', 'k2_bh', 'k3', 'k4_bh'], dock: 'w_dock_bh', docked: 'w_docked_bh', result: 'res_title_bh', current: 'w_current_bh' }
 });
