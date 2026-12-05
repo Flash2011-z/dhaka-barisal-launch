@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildBulkhead, buildNouka, buildTrawler } from './smallcraft.js';
 import { rng } from '../world/river.js';
 import { mergeStatic } from '../world/merge.js';
+import { pontoonPush } from './solids.js';
 
 // River traffic: sand bulkheads, country boats and trawlers that keep to lanes and give way when you sound the horn.
 export class Traffic {
@@ -151,6 +152,9 @@ export class Traffic {
           if (k.side > 0) v.targetOff = Math.min(v.targetOff, lim); else v.targetOff = Math.max(v.targetOff, -lim);
         }
       }
+      // waved off by the rival berthing at the ghat: head out to where she asked, at once
+      const waved = v.dockWaved && v.dockWaved.holding && v.dockTarget !== undefined;
+      if (waved) v.targetOff = Math.max(-half, Math.min(half, v.dockTarget));
       // give way to the player's launch (for example while it backs out of a ghat across the channel):
       // steer round the side with room, or ease off and wait when there is none
       let lo = Infinity, hi = -Infinity, near = Infinity;
@@ -160,7 +164,7 @@ export class Traffic {
       }
       let easeT = 1;
       v.giving = false;
-      if (lo < hi && !(v.headOn && !v.horned)) {
+      if (lo < hi && !(v.headOn && !v.horned) && !waved) {
         const m = v.beam / 2 + 10;
         if (v.targetOff > lo - m && v.targetOff < hi + m) {
           const a = lo - m, b = hi + m;
@@ -253,6 +257,8 @@ export class Traffic {
     }
     // the rival launch is solid and heavy: traffic is pushed off it (a bulk carrier shares the shove)
     const rv = this.rival;
+    // only a launch under way can be shoved; moored, backing out on her lines or berthing she holds her place
+    const rvFree = rv && this.rivalAI && this.rivalAI.mode === 'race';
     if (rv) {
       const rc = rv.circles();
       for (const v of list) {
@@ -261,7 +267,7 @@ export class Traffic {
           for (const a of rc) {
             const dx = c.x - a.x, dz = c.z - a.z, d = Math.hypot(dx, dz), min = c.r + a.r + 0.5;
             if (d >= min || d < 0.001) continue;
-            const push = min - d, kv = v.kind === 'bulk' ? 0.6 : 1;
+            const push = min - d, kv = v.kind === 'bulk' && rvFree ? 0.6 : 1;
             v.off += (dx / d) * push * kv;
             v.s -= (dz / d) * push * kv * 0.5;
             if (kv < 1) { rv.x -= (dx / d) * push * (1 - kv); rv.s += (dz / d) * push * (1 - kv); }
@@ -294,6 +300,59 @@ export class Traffic {
         if (a.cross) a.cross = -sg; if (b.cross) b.cross = sg;
       }
     }
+    // Last, the things that never move: pontoons, piers, moored launches and the bank itself. Whatever
+    // shoved a vessel this frame (the rival, another vessel), it ends up outside them. If the rival is the
+    // one pressing it there, the rival is pushed back instead, so nothing is ever squeezed through a pontoon.
+    for (const v of list) {
+      const pinned = this.fixSolids(v);
+      if (!pinned || !rv) continue;
+      for (const c of this.circles(v)) {
+        for (const a of rv.circles()) {
+          const dx = a.x - c.x, dz = a.z - c.z, d = Math.hypot(dx, dz), min = c.r + a.r + 0.5;
+          if (d >= min || d < 0.001) continue;
+          if (rvFree) { rv.x += (dx / d) * (min - d); rv.s -= (dz / d) * (min - d); rv.v *= 0.9; }
+        }
+      }
+    }
+  }
+
+  // push a vessel out of pontoons, fixed obstacles and the banks; returns true if it had to be moved
+  fixSolids(v) {
+    const river = this.river;
+    let moved = false;
+    for (let iter = 0; iter < 3; iter++) {
+      v.x = river.center(v.s) + v.off;
+      let any = false;
+      for (const c of this.circles(v)) {
+        const hit = pontoonPush(this.ghats, c.x, c.z, c.r + 1);
+        if (hit) {
+          v.off += hit.nx * hit.pen;
+          v.s -= hit.nz * hit.pen;
+          // and it steers off the pontoon, out into the river
+          const sg = -hit.side;
+          if ((v.targetOff - v.off) * sg < 20) v.targetOff = v.off + sg * 30;
+          v.latV = sg * Math.max(0, sg * v.latV);
+          if (v.cross) v.cross = sg;
+          any = true;
+          break;
+        }
+        for (const o of this.obstacles || []) {
+          if (Math.abs(o.s + c.z) > c.r + o.r + 2) continue;
+          const dx = c.x - o.x, ds = -c.z - o.s, d = Math.hypot(dx, ds), min = c.r + o.r + 1;
+          if (d >= min || d < 0.001) continue;
+          v.off += (dx / d) * (min - d);
+          v.s += (ds / d) * (min - d);
+          any = true;
+        }
+      }
+      // the bank: no part of the hull goes ashore
+      const half = river.width(v.s) / 2 - v.beam / 2 - 4;
+      if (Math.abs(v.off) > half) { v.off = Math.sign(v.off) * half; v.latV = 0; any = true; }
+      if (!any) break;
+      moved = true;
+    }
+    v.x = river.center(v.s) + v.off;
+    return moved;
   }
 
   circles(v) {
@@ -323,7 +382,7 @@ export class RivalAI {
   update(dt, traffic, player) {
     const b = this.b, river = this.river;
     if (this.mode === 'moored') return 0;
-    if (this.mode === 'dock') return this.dock(dt);
+    if (this.mode === 'dock') return this.dock(dt, traffic);
 
     const w = river.width(b.s);
     let laneOff = this.lane * w;
@@ -391,21 +450,82 @@ export class RivalAI {
     return steer;
   }
 
-  // scripted approach: glide into the berth over a few seconds
-  dock(dt) {
+  // Berthing: she slows from her racing speed and glides alongside the pontoon. Like a real master she
+  // will not push through a vessel lying in her way: she holds, sounds her horn and waits for it to move off,
+  // and the vessel is waved out into the river, never onto the pontoon or the bank.
+  dock(dt, traffic) {
     const b = this.b, f = this.dockFrom, B = this.berth;
     const dist = Math.hypot(B.x - f.x, B.s - f.s);
     const dur = dist / 7;
+    const pose = (T) => {
+      const k = T / dur, e = 1 - Math.pow(1 - k, 2);
+      return { x: f.x + (B.x - f.x) * e, s: f.s + (B.s - f.s) * e, h: f.h + (B.h - f.h) * Math.min(1, k * 1.5), k };
+    };
+    const next = pose(Math.min(dur, this.dockT + dt));
+    // look a little further along the approach for anything in the way
+    const look = pose(Math.min(dur, this.dockT + 6));
+    const blocker = traffic && this.inWay([next, look], traffic);
+    this.holding = !!blocker;
+    if (blocker) {
+      // stop where she is and clear the berth
+      b.v *= Math.max(0, 1 - dt * 1.5);
+      // her approach runs from where she lies now in toward the bank, so anything waved out past
+      // her own river-side beam is clear of it
+      const toBank = Math.sign(B.x - f.x) || 1;
+      const myOff = b.x - this.river.center(b.s);
+      for (const v of blocker) {
+        const clearOff = myOff - toBank * (b.beam / 2 + v.beam / 2 + 25);
+        if (v.dockWaved !== this || (v.targetOff - clearOff) * toBank > 1) {
+          v.horned = true; v.dockWaved = this;
+          v.targetOff = v.dockTarget = Math.min(clearOff * toBank, (v.off - toBank * (v.beam + 40)) * toBank) * toBank;
+          v.pendingOff = undefined;
+          if (v.cross) v.cross = -toBank;
+        }
+      }
+      if ((this.holdHonkT = (this.holdHonkT || 0) - dt) <= 0) { this.holdHonkT = 6; this.honk(); }
+      // a vessel right under her bow cannot get out of the way: she goes slow astern to give it room,
+      // and plans a fresh approach from wherever she ends up
+      if (this.inWay([{ x: b.x, s: b.s, h: b.heading }], traffic, 6)) {
+        const back = Math.min(1.5, (this.astern || 0) + dt * 0.6);
+        this.astern = back;
+        b.x -= Math.sin(b.heading) * back * dt;
+        b.s -= Math.cos(b.heading) * back * dt;
+        b.v = -back;
+        this.replan = true;
+      } else this.astern = 0;
+      return 0;
+    }
+    this.astern = 0;
+    if (this.replan) {
+      this.replan = false;
+      this.dockFrom = { x: b.x, s: b.s, h: b.heading, v: b.v };
+      this.dockT = 0;
+      return 0;
+    }
     this.dockT = Math.min(dur, this.dockT + dt);
-    const k = this.dockT / dur;
-    const e = 1 - Math.pow(1 - k, 2);
-    b.x = f.x + (B.x - f.x) * e;
-    b.s = f.s + (B.s - f.s) * e;
-    b.heading = f.h + (B.h - f.h) * Math.min(1, k * 1.5);
-    b.v = 7 * (1 - k);
+    const p = pose(this.dockT);
+    b.x = p.x; b.s = p.s; b.heading = p.h;
+    b.v = 7 * (1 - p.k);
     b.roll *= 0.98;
-    if (k >= 1 && !this.docked) { this.docked = true; b.v = 0; }
+    if (p.k >= 1 && !this.docked) { this.docked = true; b.v = 0; }
     return 0;
+  }
+
+  // traffic that the rival's hull would touch at any of these poses (with a couple of metres to spare)
+  inWay(poses, traffic, margin = 2) {
+    const b = this.b, save = { x: b.x, s: b.s, h: b.heading };
+    let out = null;
+    for (const q of poses) {
+      b.x = q.x; b.s = q.s; b.heading = q.h;
+      const rc = b.circles();
+      for (const v of traffic.list) {
+        if (Math.abs(v.s - q.s) > (b.len + v.len) / 2 + 6) continue;
+        const vc = traffic.circles(v);
+        if (rc.some((a) => vc.some((c) => Math.hypot(a.x - c.x, a.z - c.z) < a.r + c.r + margin))) (out ||= new Set()).add(v);
+      }
+    }
+    b.x = save.x; b.s = save.s; b.heading = save.h;
+    return out && [...out];
   }
 }
 
