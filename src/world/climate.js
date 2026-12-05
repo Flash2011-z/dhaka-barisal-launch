@@ -175,20 +175,23 @@ export function planWeather(mode, leg, rand = Math.random) {
       if (mo === 10 && rand() < 0.3) ev('fog', Math.max(v0 + 20, Math.min(sun.sunset + pick(30, 90), v1 - 30)), { approach: 50, hold: 400, clear: 60, fog: pick(0.3, 0.6), cloud: 0.15, dark: 0.1 });
     }
   }
-  // The river is never dull: on every run (but Clear) the rain comes, usually more than once, the first
-  // of it soon after leaving the ghat, and a squall blows through on about half of them. The season still
-  // decides what kind: north-westers before the monsoon, showers and drizzle in it, winter's light rain.
+  // Rain on most runs, not all: about three runs in four see some (more in the monsoon, fewer in the dry
+  // winter), usually one spell, sometimes two, often soon after casting off; a squall on about one run in
+  // four. The season still decides what kind: north-westers before the monsoon, showers and drizzle in it.
   if (mode !== 'clear' && mode !== 'fog') {
     const wet = () => P.events.filter((e) => e.rain > 0.15).length;
     const monsoon = P.season === 'monsoon';
-    if (!P.events.some((e) => e.kind === 'squall' || e.kind === 'depression') && rand() < (mode === 'rain' ? 0.35 : 0.5)) squall(when(kalHour), monsoon);
-    // the first rain soon after casting off
-    if (!P.events.some((e) => e.rain > 0.15 && e.b < depart + 45)) shower(pick(depart + 6, depart + 35), 0.3 + rand() * 0.7);
-    const want = 2 + Math.floor(rand() * 2) + (monsoon || mode === 'rain' ? 1 : 0);
-    for (let i = 0; wet() < want && i < 6; i++) shower(when(), rand());
-    // sometimes it is already raining at the ghat
-    if (rand() < 0.3) ev('drizzle', depart - 12, { ghat: true, approach: 10, hold: pick(10, 30), clear: 15, rain: pick(0.25, 0.5), cloud: 0.8, dark: 0.55, wind: 2, dir: P.wind.a });
-    P.cloud = Math.max(P.cloud, 0.3);
+    const forced = mode === 'rain' || mode === 'storm';
+    const pRain = forced ? 1 : { winter: 0.55, pre: 0.75, monsoon: 0.92, autumn: 0.7 }[P.season];
+    if (rand() < pRain) {
+      if (!P.events.some((e) => e.kind === 'squall' || e.kind === 'depression') && rand() < (forced ? 0.25 : 0.2)) squall(when(kalHour), monsoon);
+      // often the first rain comes soon after casting off
+      if (!wet() && rand() < 0.6) shower(pick(depart + 10, depart + 50), 0.25 + rand() * 0.7);
+      const want = 1 + (rand() < (monsoon || mode === 'rain' ? 0.6 : 0.3) ? 1 : 0);
+      for (let i = 0; wet() < want && i < 4; i++) shower(when(), rand());
+      // sometimes it is already raining at the ghat
+      if (rand() < 0.15) ev('drizzle', depart - 12, { ghat: true, approach: 10, hold: pick(10, 30), clear: 15, rain: pick(0.25, 0.5), cloud: 0.8, dark: 0.55, wind: 2, dir: P.wind.a });
+    }
   }
   P.events.sort((a, b) => a.a - b.a);
   P.forecast = forecastFor(P, rand);
@@ -308,20 +311,21 @@ export function weatherNotes(P, m, wx) {
 }
 
 // The calls to prayer the run will hear: each prayer time that falls between t0 and t1, and for each, the
-// mosques that take it up one after another (they are never quite together: one starts, the next joins a
-// few seconds later, and the farther ones carry on after the nearest has finished).
+// mosques that take it up: the nearest first, then a farther one or two a little later.
 export function planAzan(sun, t0, t1, bigCity, rand = Math.random) {
   const out = [];
   for (const day of [0, 1440]) {
     for (const name of ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha']) {
       const T = sun[name] + day;
       if (T < t0 + 2 || T > t1) continue;
-      const n = (bigCity ? 5 : 3) + Math.floor(rand() * 3);
+      // the nearest mosque, clear; then one or two farther off, softer, starting a little later so the
+      // voices overlap only as an echo of each other, never as a crowd
+      const n = 1 + (bigCity ? 2 : rand() < 0.6 ? 1 : 0);
       const callers = [];
       let at = T + rand() * 1.5;
       for (let i = 0; i < n; i++) {
-        callers.push({ at, rate: 0.93 + rand() * 0.12, gain: 0.55 + rand() * 0.45, started: false });
-        at += 0.3 + rand() * (i < 2 ? 1.2 : 2.5);
+        callers.push({ at, gain: i === 0 ? 1 : 0.35 + rand() * 0.2, far: i > 0, started: false });
+        at += 4 + rand() * 6;
       }
       out.push({ name, T, callers, said: false });
     }

@@ -329,43 +329,62 @@ export const Sound = {
     }
   },
 
-  // One mosque's call to prayer, from a loudspeaker on its minaret somewhere on the bank. rate varies the
-  // muezzin's voice a little; set(level, pan, far) is called each frame as the launch moves (far 0 near ..
-  // 1 far: the far ones lose their brightness over the water and ring with a little echo off the banks).
-  // Returns null without a recording.
-  azanVoice({ rate = 1, gain = 1 } = {}) {
+  // One mosque's call to prayer, from the loudspeaker on its minaret somewhere on the bank. The voice is the
+  // recording as it is (never sped up or slowed, which made it sound wrong): what changes is how it reaches
+  // the launch. set(level, pan, far) is called each frame (far 0 near .. 1 far): near, it is clear and
+  // present; far, it loses its brightness over the water and is mostly the open-air reverberation off the
+  // river and the far bank. Returns null without a recording.
+  azanVoice({ gain = 1 } = {}) {
     if (!ready || !buf.azan) return null;
     const t = ctx.currentTime;
-    const s = ctx.createBufferSource(); s.buffer = buf.azan; s.playbackRate.value = rate;
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 180 + Math.random() * 120;   // a small horn speaker
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400;
-    const g = ctx.createGain(); g.gain.value = 0.0001;
-    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-    // the echo: shared by all the voices, so a chorus of mosques rings over the river
-    if (!loops.echo) {
-      const d = ctx.createDelay(1.5); d.delayTime.value = 0.38;
-      const fb = ctx.createGain(); fb.gain.value = 0.32;
-      const elp = ctx.createBiquadFilter(); elp.type = 'lowpass'; elp.frequency.value = 1300;
-      const out = ctx.createGain(); out.gain.value = 0.55;
-      d.connect(elp); elp.connect(fb); fb.connect(d); elp.connect(out); out.connect(master);
-      loops.echo = { input: d };
+    if (!loops.verb) {
+      // the open air over a wide river: a few soft slap-back echoes off the far bank and the buildings,
+      // then a long, dark, diffuse tail
+      const sr = ctx.sampleRate, len = Math.floor(sr * 3.2);
+      const ir = ctx.createBuffer(2, len, sr);
+      for (let c = 0; c < 2; c++) {
+        const d = ir.getChannelData(c);
+        let lp = 0;
+        for (let i = 0; i < len; i++) {
+          const tt = i / sr;
+          lp += (Math.random() * 2 - 1 - lp) * Math.max(0.04, 0.5 * Math.exp(-tt * 1.6));   // darker as it decays
+          d[i] = lp * Math.exp(-tt * 2.1) * Math.min(1, tt / 0.03) * 0.6;
+        }
+        for (const [at, a] of [[0.21, 0.5], [0.37, 0.35], [0.58, 0.28], [0.86, 0.16]]) {
+          const k = Math.floor((at + c * 0.013) * sr);
+          for (let j = 0; j < 220; j++) d[k + j] += (Math.random() * 2 - 1) * a * Math.exp(-j / 60);
+        }
+      }
+      const conv = ctx.createConvolver(); conv.buffer = ir;
+      const out = ctx.createGain(); out.gain.value = 0.9;
+      conv.connect(out); out.connect(master);
+      loops.verb = { input: conv };
     }
-    const send = ctx.createGain(); send.gain.value = 0.2;
-    s.connect(hp); hp.connect(lp); lp.connect(g);
-    if (pan) { g.connect(pan); pan.connect(master); } else g.connect(master);
-    g.connect(send); send.connect(loops.echo.input);
+    const s = ctx.createBufferSource(); s.buffer = buf.azan;
+    // the minaret's horn speaker: no deep bass, a little forward in the upper mids
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 140;
+    const pk = ctx.createBiquadFilter(); pk.type = 'peaking'; pk.frequency.value = 2400; pk.Q.value = 0.9; pk.gain.value = 2.5;
+    // the air and the water take the highs away with distance
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 6000; lp.Q.value = 0.5;
+    const dry = ctx.createGain(); dry.gain.value = 0.0001;
+    const wet = ctx.createGain(); wet.gain.value = 0.0001;
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    s.connect(hp); hp.connect(pk); pk.connect(lp);
+    lp.connect(dry);
+    if (pan) { dry.connect(pan); pan.connect(master); } else dry.connect(master);
+    lp.connect(wet); wet.connect(loops.verb.input);
     s.start(t);
     const v = {
       done: false,
       set(level, p, far) {
         if (v.done) return;
-        const n = ctx.currentTime;
-        g.gain.setTargetAtTime(muted ? 0.0001 : Math.max(0.0001, level * gain * 0.42), n, 0.6);
-        lp.frequency.setTargetAtTime(700 + 2600 * (1 - far), n, 0.6);
-        send.gain.setTargetAtTime(0.12 + far * 0.4, n, 0.6);
-        if (pan) pan.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, p)), n, 0.4);
+        const n = ctx.currentTime, L = muted ? 0 : level * gain;
+        dry.gain.setTargetAtTime(Math.max(0.0001, L * 0.5 * (1 - far * 0.6)), n, 0.8);
+        wet.gain.setTargetAtTime(Math.max(0.0001, L * (0.16 + far * 0.3)), n, 0.8);
+        lp.frequency.setTargetAtTime(7000 - far * 5200, n, 0.8);
+        if (pan) pan.pan.setTargetAtTime(Math.max(-0.7, Math.min(0.7, p * 0.8)), n, 0.5);
       },
-      stop(sec = 2) { if (v.done) return; v.done = true; const n = ctx.currentTime; g.gain.setTargetAtTime(0.0001, n, sec / 3); s.stop(n + sec + 0.2); }
+      stop(sec = 2) { if (v.done) return; v.done = true; const n = ctx.currentTime; dry.gain.setTargetAtTime(0.0001, n, sec / 3); wet.gain.setTargetAtTime(0.0001, n, sec / 3); s.stop(n + sec + 0.2); }
     };
     s.onended = () => { v.done = true; };
     return v;
