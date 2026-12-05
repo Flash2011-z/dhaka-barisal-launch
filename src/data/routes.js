@@ -343,6 +343,9 @@ export function joinLegs(id, parts, over = {}) {
 // arrive about 05:00, deck fare about ৳400). Check with someone who travels the route.
 LEGS.sad_bar = joinLegs('sad_bar', ['sad_cha', 'cha_bar'], {
   departHour: 20.5,
+  // the night runs a little faster on the clock, so a good run reaches Barisal around first light and the
+  // Fajr azan (at the usual pace a clean run tied up at about 03:30, in the dark, long before both)
+  minPerSec: 0.42,
   km: 158,                  // the BIWTC launch track on OpenStreetMap, Sadarghat to Barisal
   dueMinutes: 510,          // 20:30 to 05:00
   fareBase: 400,

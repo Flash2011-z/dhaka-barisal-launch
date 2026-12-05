@@ -74,6 +74,8 @@ export class Game {
     // the chosen route (its first leg). The world is built for one leg, so changing route reloads the page.
     // ?route=barisal in the address opens a route for testing, even if it is still locked.
     const asked = new URLSearchParams(location.search).get('route');
+    // the old Chandpur to Barisal route is now the second half of Dhaka to Barisal: send its players there
+    if (save.route === 'barisal') { save.route = 'dhaka_barisal'; persist(); }
     const route = ROUTES.find((r) => r.id === asked) || ROUTES.find((r) => r.id === save.route && this.routeOpen(r)) || ROUTES[0];
     this.routeId = route.id;
     this.leg = LEGS[route.legs[0]];
@@ -764,7 +766,7 @@ export class Game {
   ghatHorns(list, s) {
     const near = (list || []).filter((m) => m && Math.abs(-m.position.z - s) < 260).sort(() => Math.random() - 0.5).slice(0, 2);
     // no launch lying close: one somewhere along the ghat answers instead
-    if (!near.length) { setTimeout(() => Sound.otherHorn(0.45, (Math.random() - 0.5), false, true), 2200); return; }
+    if (!near.length) { setTimeout(() => { if (this.state === 'voyage' || this.state === 'results') Sound.otherHorn(0.45, (Math.random() - 0.5), false, true); }, 2200); return; }
     near.forEach((m, i) => setTimeout(() => {
       if (this.state !== 'voyage' && this.state !== 'results') return;
       const cam = this.camera, right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
@@ -990,7 +992,7 @@ export class Game {
 
   updateVoyage(dt) {
     const R = this.R, p = this.player, river = this.river, spec = p.spec;
-    R.mins += dt * RIVER_MIN_PER_SEC;
+    R.mins += dt * (this.leg.minPerSec ?? RIVER_MIN_PER_SEC);
     this.input.update(dt);
     this.updateWind();
     this.updateRivalDeparture();
