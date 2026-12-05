@@ -1,0 +1,1378 @@
+import * as THREE from 'three';
+import { save, persist } from '../core/save.js';
+import { t, setLang, getLang, launchName } from '../core/i18n.js';
+import { Sound } from '../core/audio.js';
+import { Input } from '../core/input.js';
+import { LAUNCHES, launchById } from '../data/launches.js';
+import { LEGS, RIVER_MIN_PER_SEC, GHAT_MIN_PER_SEC } from '../data/routes.js';
+import { River } from '../world/river.js';
+import { buildWater, Wake, WaterMirror } from '../world/water.js';
+import { Smoke } from '../world/smoke.js';
+import { buildHullFoam, Spray } from '../world/hullFoam.js';
+import { buildLandmarks } from '../world/landmarks.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { SkySystem } from '../world/sky.js';
+import { Rain, planStorm, stormAt } from '../world/weather.js';
+import { Ropes } from '../world/ropes.js';
+import { buildGhat } from '../world/ghat.js';
+import { buildLaunch } from '../ships/launchBuilder.js';
+import { Boat } from '../ships/physics.js';
+import { Traffic, RivalAI } from '../ships/traffic.js';
+import { Undock } from '../ships/undock.js';
+import { HUD, show } from '../ui/hud.js';
+
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const FUEL_POWER = { '-1': 0.45, 0: 0.06, 1: 0.35, 2: 0.7, 3: 1.2 };
+const FUEL_RATE = 190;        // taka per second at power 1 for a 75 m launch
+const REPAIR_PER_PCT = 1500;  // taka per percent of hull damage
+const GANGWAY_RATE = 70;      // passengers boarding per game minute
+
+const CAM_MODES = ['chase', 'high', 'bridge', 'wingL', 'wingR'];
+
+export class Game {
+  constructor() {
+    this.quality = save.quality;
+    this.camMode = CAM_MODES.includes(save.cam) ? save.cam : 'chase';
+    const canvas = $('c');
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: this.quality !== 'low', powerPreference: 'high-performance' });
+    this.high = this.quality !== 'low';
+    this.basePR = Math.min(window.devicePixelRatio || 1, { low: 1, medium: 1.25, high: 1.5 }[this.quality]);
+    this.resScale = 1;          // lowered automatically if the phone cannot keep up (see adapt)
+    this.qLevel = 0;
+    this.renderer.setPixelRatio(this.basePR);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.enabled = this.high;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(55, 1, 0.5, 3600);
+    this.camera.layers.enable(1);   // layer 1: wakes and floating things that the water does not reflect
+    if (this.high) {
+      // reflections in the water, and a soft glow around lights (strongest at night)
+      if (this.quality === 'high') this.mirror = new WaterMirror(0.5);
+      const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: this.quality === 'high' ? 4 : 2 });
+      this.composer = new EffectComposer(this.renderer, rt);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.3, 0.55, 2.5);
+      this.composer.addPass(this.bloom);
+      this.composer.addPass(new OutputPass());
+    }
+    this.clockT = 0;
+    this.leg = LEGS.sad_cha;
+    this.river = new River(this.leg);
+    this.hud = new HUD();
+    this.input = new Input(canvas);
+    // the ship's wheel is the default from now on (older saves had 'drag')
+    if (!save.ctrlV2) { save.controls = 'wheel'; save.ctrlV2 = true; persist(); }
+    this.input.mode = ['wheel', 'drag', 'buttons'].includes(save.controls) ? save.controls : 'wheel';
+    this.input.onCamReset = () => { this.camYaw = 0; this.camPitch = 0; this.camZoom = 0; };
+    this.camYaw = 0; this.camPitch = 0; this.camZoom = 0;
+    this.input.onThrottle = (d) => this.throttle(d);
+    this.input.onHorn = () => this.horn();
+    this.launchIdx = Math.max(0, LAUNCHES.findIndex((l) => l.id === save.launch));
+    this.state = 'menu';
+    this.paused = false;
+    this.meshCache = {};
+
+    setLang(save.lang);
+    Sound.setMuted(save.mute);
+    this.buildWorld();
+    this.wire();
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    this.toMenu();
+    this.last = performance.now();
+    this.renderer.setAnimationLoop(() => this.frame());
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'voyage') this.setPaused(true); });
+  }
+
+  // ---------------- world ----------------
+  buildWorld() {
+    const { scene, river, leg } = this;
+    const side = leg.pierSide;
+    this.sky = new SkySystem(scene, this.renderer, this.high);
+    if (this.quality === 'medium') this.sky.sun.shadow.mapSize.set(1024, 1024);
+    // phones (low and medium) see less far: the haze closes in sooner and far scenery is not drawn
+    this.viewFar = this.quality === 'high' ? 3200 : this.quality === 'medium' ? 2200 : 1600;
+    this.sky.farMul = this.viewFar / 3200;
+    // the stars, night dome and moon move in too (same look, just closer), so they stay inside the view
+    const k = this.sky.farMul;
+    this.sky.stars.scale.setScalar(k);
+    this.sky.nightDome.scale.setScalar(3000 * k);
+    this.sky.moon.scale.setScalar(k);
+    this.camera.far = this.viewFar + 400;
+    this.camera.updateProjectionMatrix();
+    this.water = buildWater(this.quality);
+    scene.add(this.water);
+    this.wake = new Wake(scene, this.quality === 'low' ? 700 : 1400);
+    this.smoke = new Smoke(scene, this.quality === 'low' ? 160 : 360);
+    this.spray = new Spray(scene, this.quality === 'low' ? 120 : 300);
+    this.rain = new Rain(scene, this.quality === 'low' ? 1200 : 2600);
+    this.ropes = new Ropes(scene);
+
+    this.sadS = 10;
+    this.chaS = river.L + 45;
+    this.sadGhat = buildGhat({ len: 420, side, crowd: this.quality === 'low' ? 260 : 520, big: true, bn: 'সদরঘাট', en: 'SADARGHAT', seed: 3 });
+    this.chaGhat = buildGhat({ len: 260, side, crowd: this.quality === 'low' ? 140 : 280, big: false, bn: 'চাঁদপুর', en: 'CHANDPUR', seed: 8 });
+    for (const [g, s] of [[this.sadGhat, this.sadS], [this.chaGhat, this.chaS]]) {
+      g.position.set(river.edge(s, side), 0, -s);
+      g.rotation.y = -river.dir(s);
+      g.updateMatrixWorld(true);
+      scene.add(g);
+    }
+    this.ghats = [{ g: this.sadGhat, len: 420 }, { g: this.chaGhat, len: 260 }];
+    for (const gh of [this.sadGhat, this.chaGhat]) gh.traverse((o) => { if (o.isMesh) { o.castShadow = this.high; o.receiveShadow = this.high; } });
+    // keep trees and houses off the ghats, the landmarks and the bridge approaches
+    const L = river.L;
+    const avoid = [
+      // the pontoons, and the terminal building behind them; the city comes right up behind
+      { side, s0: this.sadS - 225, s1: this.sadS + 225, d: 46 },
+      { side, s0: this.sadS - 95, s1: this.sadS + 95, d: 92 },
+      { side, s0: this.chaS - 150, s1: this.chaS + 150, d: 46 },
+      { side, s0: this.chaS - 40, s1: this.chaS + 40, d: 64 }
+    ];
+    // a bridge and its approach roads: a band along the bridge's own line (it crosses at an angle)
+    for (const b of leg.bridges) {
+      const sB = b.at * L;
+      avoid.push({ line: { cx: river.center(sB), s: sB, th: river.dir(sB), w: 20, len: 900 } });
+    }
+    for (const lm of leg.landmarks) {
+      const s = lm.at * L + (lm.offS || 0);
+      const span = { ahsanManzil: 105, lalkuthi: 45, dockyard: 110, idrakpur: 55, powerline: 14, molehead: 120, ilish: 22 }[lm.kind] || 40;
+      const deep = { ahsanManzil: 150, lalkuthi: 90, dockyard: 105, idrakpur: 140, powerline: 70, molehead: 45, ilish: 95 }[lm.kind] || 80;
+      avoid.push({ side: lm.side, s0: s - span, s1: s + span, d: deep });
+    }
+    for (const pl of leg.places) if (pl.sign) avoid.push({ side: pl.side, s0: pl.at * L - 22, s1: pl.at * L + 22, d: 24 });
+    river.build(scene, this.quality, avoid);
+    this.lm = buildLandmarks(scene, river, leg, this.quality);
+    this.bridges = this.lm.bridges.filter((b) => b.def.at > 0);
+    this.obstacles = [...this.lm.circles, ...(river.circles || [])];
+    // place names and title cards along the way
+    const bigs = [
+      ...leg.bridges.filter((b) => b.at > 0).map((b) => ({ s: b.at * L - 120, en: b.en, bn: b.bn, sub_en: b.sub_en, sub_bn: b.sub_bn, big: true })),
+      ...leg.landmarks.filter((l) => l.en && l.at > 0).map((l) => ({ s: l.at * L + (l.offS || 0) - 150, en: l.en, bn: l.bn, sub_en: l.sub_en, sub_bn: l.sub_bn, big: true }))
+    ];
+    // a place right beside a bridge or landmark only changes the name in the top bar (no second big card)
+    const placeEv = leg.places.filter((p) => p.at > 0.02 && p.at < 0.95)
+      .map((p) => ({ s: p.at * L, en: p.en, bn: p.bn, quiet: bigs.some((b) => Math.abs(b.s - p.at * L) < 90) }));
+    this.events = [...placeEv, ...bigs].sort((a, b) => a.s - b.s);
+
+    // other launches moored at Sadarghat, nose-in to the pontoon side by side (as in photos of the terminal),
+    // and two at the far bank. A few models are built and the rest are copies, which cost little memory.
+    this.moored = [];
+    this.mooredSrc = [];
+    const extras = LAUNCHES.slice().reverse();
+    const slots = [7, -10, -27, -44, -61, -78, -95, -112, 75, 92, 109, 186, 203];
+    slots.forEach((s, i) => {
+      const spec = extras[i % extras.length];
+      let m;
+      if (i < extras.length) { m = buildLaunch(spec, { load: 0.3 + (i % 3) * 0.2, shadows: this.high }); this.mooredSrc.push(m); }
+      else {
+        // copy without the source's userData (it holds functions and objects that must not be copied)
+        const src = this.mooredSrc[i % extras.length], ud = src.userData;
+        src.userData = {}; m = src.clone(); src.userData = ud;
+      }
+      const edge = this.ghatPoint(this.sadGhat, this.sadS, s, 0);
+      const h = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+      m.position.set(edge.x - side * (spec.len / 2 + 0.6), 0, -edge.s);
+      m.rotation.y = -h;
+      m.userData.length = spec.len; m.userData.beam = spec.beam;
+      scene.add(m);
+      this.moored.push(m);
+    });
+    for (let i = 0; i < 2; i++) {
+      const spec = LAUNCHES[(i + 2) % LAUNCHES.length];
+      const m = buildLaunch(spec, { load: 0.2 });
+      const s = -120 + i * 190;
+      m.position.set(river.edge(s, -side) + side * (spec.beam / 2 + 10), 0, -s);
+      m.rotation.y = -river.dir(s);
+      m.userData.length = spec.len; m.userData.beam = spec.beam;
+      scene.add(m);
+      this.moored.push(m);
+      this.mooredSrc.push(m);
+    }
+    // the moored launches are solid
+    for (const m of this.moored) {
+      const h = -m.rotation.y, n = 4, ud = m.userData;
+      const len = ud.length || 70, beam = ud.beam || 12;
+      for (let i = 0; i < n; i++) {
+        const o = (i / (n - 1) - 0.5) * (len - beam);
+        this.obstacles.push({ x: m.position.x + Math.sin(h) * o, s: -m.position.z + Math.cos(h) * o, r: beam / 2 });
+      }
+    }
+    this.traffic = new Traffic(scene, river, leg);
+    this.traffic.obstacles = this.obstacles;
+    this.traffic.keepClear = [{ s0: this.sadS - 260, s1: this.sadS + 260, side, d: 150 }, { s0: this.chaS - 320, s1: this.chaS + 200, side, d: 110 }];
+    this.traffic.bridges = this.bridges;
+    this.traffic.shadows = this.high;
+
+    // docking target marker on the water
+    const mk = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 4, 1, Math.PI / 4), new THREE.MeshBasicMaterial({ color: '#ffd24a', transparent: true, opacity: 0.8, depthWrite: false, fog: false }));
+    mk.rotation.x = -Math.PI / 2;
+    this.marker = mk;
+    mk.visible = false;
+    scene.add(mk);
+  }
+
+  // world position on a ghat's outer (water) edge at river distance s, pushed out by `out` metres
+  ghatPoint(ghat, s0, s, out) {
+    const side = this.leg.pierSide;
+    const v = new THREE.Vector3(ghat.userData.outerX - side * out, 0, -(s - s0));
+    ghat.localToWorld(v);
+    return { x: v.x, s: -v.z };
+  }
+
+  // nose-in berth: bow against the pontoon, the launch at right angles to the river
+  noseBerth(ghat, s0, s, spec) {
+    const side = this.leg.pierSide;
+    const p = this.ghatPoint(ghat, s0, s, spec.len / 2 + 0.6);
+    return { x: p.x, s: p.s, h: this.river.dir(s0) + side * Math.PI / 2 };
+  }
+
+  berth(ghat, s0, s, spec) {
+    const p = this.ghatPoint(ghat, s0, s, spec.beam / 2 + 0.8);
+    return { x: p.x, s: p.s, h: this.river.dir(s0) };
+  }
+
+  launchMesh(spec, key) {
+    const k = key + spec.id;
+    if (!this.meshCache[k]) {
+      const m = buildLaunch(spec, { shadows: this.quality !== 'low', load: 0.3, searchlight: key === 'p' || key === 'r', detail: true });
+      // white water round the hull (it yaws with the launch but does not roll)
+      m.userData.foam = buildHullFoam(spec.len, spec.beam);
+      m.add(m.userData.foam);
+      this.meshCache[k] = m;
+    }
+    return this.meshCache[k];
+  }
+
+  // ---------------- run setup ----------------
+  setupRun() {
+    const { river, leg, scene } = this;
+    const spec = LAUNCHES[this.launchIdx];
+    let rspec = launchById(leg.rival);
+    if (rspec.id === spec.id) rspec = LAUNCHES.find((l) => l.id !== spec.id);
+    if (this.pMesh) scene.remove(this.pMesh);
+    if (this.rMesh) scene.remove(this.rMesh);
+    this.pMesh = this.launchMesh(spec, 'p');
+    this.rMesh = this.launchMesh(rspec, 'r');
+    scene.add(this.pMesh, this.rMesh);
+
+    this.player = new Boat(spec);
+    this.rival = new Boat(rspec);
+    this.traffic.rival = this.rival;
+    const pb = this.noseBerth(this.sadGhat, this.sadS, 40, spec);
+    const rb = this.noseBerth(this.sadGhat, this.sadS, 150, rspec);
+    this.undock = null; this.rivalUndock = null;
+    Object.assign(this.player, { x: pb.x, s: pb.s, heading: pb.h });
+    Object.assign(this.rival, { x: rb.x, s: rb.s, heading: rb.h });
+    this.ai = new RivalAI(this.rival, river);
+    this.ai.bridges = this.bridges;
+    this.ai.berth = this.berth(this.chaGhat, this.chaS, river.L + 92, rspec);
+    this.dockBerth = this.berth(this.chaGhat, this.chaS, river.L, spec);
+
+    for (const v of this.traffic.list.slice()) this.traffic.remove(v);
+    this.traffic.populate(260, 2300);
+
+    const depart = leg.departHour * 60;
+    this.R = {
+      mins: depart - leg.ghatLead, sched: depart, due: depart + leg.dueMinutes,
+      fare: leg.fareBase - 10, rivalFare: leg.fareBase, fareT: 4,
+      limit: spec.capacity, pool: leg.crowd * 0.12, rpool: leg.crowd * 0.1, boarded: 0, rboarded: 0,
+      rivalDepart: depart + 2, rivalLeft: false, shoutT: 2,
+      fuel: 0, hull: 100, comfort: 100, fines: 0, washes: 0, boatHits: 0, maxRoll: 0,
+      headOn: null, headOnDone: false, dockSaid: false, dockHold: 0, docked: false,
+      rivalDocked: false, rivalFirst: false, aheadSign: 0, zone: '', sunsetSaid: false,
+      bankCD: 0, groundCD: 0, shallowSaid: {}, passedSaid: false, wrongCD: 0, rollSaid: 0, panicSaid: false, washSaid: false,
+      wakeT: 0, night: -1, eventI: 0, placeName: null, pierCD: 0,
+      // the steady pre-monsoon wind off the Bay, from the south, blowing up the river (toward +z)
+      windA: (Math.random() - 0.5) * 1.2, windV: 2 + Math.random() * 4, windX: 0, windZ: 0,
+      stormPlan: planStorm(save.weather || 'auto', river.L), storm: 0, stormSaid: 0, flash: 0, flashT: 3, azanSaid: false
+    };
+    river.stormK = 0;
+    this.player.setLoad(0);
+    this.pMesh.userData.setLoad(0);
+    this.rMesh.userData.setLoad(0.4);
+    this.marker.visible = false;
+    this.wake.items.length = 0; this.smoke.items.length = 0; this.spray.items.length = 0;
+    this.ropes.clear();
+    this.syncMeshes(0);
+  }
+
+  // ---------------- state changes ----------------
+  toMenu() {
+    this.state = 'menu';
+    this.setPaused(false);
+    this.input.enabled = false;
+    show('hud', false); show('ghatUI', false); show('results', false); show('sunk', false);
+    show('menu', true);
+    this.setupRun();
+    this.renderMenu();
+    Sound.set({ engine: 0.1, water: 0.3, crowd: 0.4, rpm: 0.1 });
+  }
+
+  renderMenu() {
+    this.hud.menu({
+      bank: save.bank, best: save.best[this.leg.id] || 0, launchIdx: this.launchIdx,
+      controls: save.controls, quality: this.quality, mute: save.mute, weather: save.weather || 'auto', fps: !!save.fps, autoQ: save.autoQ !== false
+    });
+  }
+
+  startGhat() {
+    Sound.init();
+    this.state = 'ghat';
+    show('menu', false); show('ghatUI', true); show('hud', false);
+    const R = this.R, spec = this.player.spec, leg = this.leg;
+    const f = $('gFare'); f.min = leg.fareMin; f.max = leg.fareMax; f.value = R.fare;
+    const l = $('gLimit'); l.min = 0; l.max = spec.capacity * 2; l.value = R.limit;
+    this.hud.gToast(t('k1'));
+    Sound.horn(true);
+  }
+
+  depart() {
+    if (this.state !== 'ghat') return;
+    const R = this.R, p = this.player, spec = p.spec;
+    this.state = 'voyage';
+    R.departMin = R.mins;
+    R.boarded = Math.floor(R.boarded);
+    R.lf = R.boarded / spec.capacity;
+    p.setLoad(R.lf);
+    this.pMesh.userData.setLoad(R.lf);
+    show('ghatUI', false); show('hud', true);
+    show('steerBtns', this.input.mode === 'buttons');
+    show('wheel', this.input.mode === 'wheel');
+    this.camYaw = 0; this.camPitch = 0; this.camZoom = 0;
+    this.hud.clearCache();
+    this.hud.setupRoll(p.capsizeAngle());
+    this.input.reset();
+    // the launch is parked nose-first: the player backs her out and turns her downstream by hand
+    this.input.enabled = true;
+    p.throttle = 0; p.v = 0;
+    R.undockStage = 1;
+    R.berthX = p.x; R.berthS = p.s;
+    Sound.horn(true);
+    if (R.lf > 1.25 && Math.random() < 0.45) {
+      R.fines += 25000;
+      this.hud.toast(t('inspector', { m: '৳25,000' }), 'warn', 5, 3);
+    } else if (R.lf > 1.05) {
+      this.hud.toast(t('tipOver'), '', 5, 2);
+    } else {
+      this.hud.toast(t('v_backout'), '', 6, 2);
+      if (this.input.mode !== 'drag' && !save.lookHint) { save.lookHint = true; persist(); setTimeout(() => this.hud.toast(t('v_look'), '', 6, 1), 6500); }
+    }
+  }
+
+  throttle(d) {
+    if (this.state !== 'voyage' || this.paused) return;
+    const was = this.player.throttle;
+    this.player.throttle = clamp(this.player.throttle + d, -1, 3);
+    // ring the order down to the engine room: stop or slow 1, half 2, full 3, astern 4
+    if (this.player.throttle !== was) Sound.bell({ '-1': 4, 0: 1, 1: 1, 2: 2, 3: 3 }[this.player.throttle]);
+  }
+
+  horn() {
+    if (this.state !== 'voyage' || this.paused) return;
+    if (this.hornCD > 0) return;
+    this.hornCD = 1.2;
+    Sound.horn();
+    const p = this.player;
+    const rel = p.heading - this.river.dir(p.s);
+    const moved = this.traffic.horn(p.x, p.s, rel);
+    if (moved) this.hud.toast(t('w_bulkMove'), 'good', 3, 3);
+    else this.hud.toast(t('w_hornFree'), '', 1.6, 0);
+  }
+
+  setPaused(on) {
+    this.paused = on && (this.state === 'voyage' || this.state === 'ghat');
+    show('pause', this.paused);
+    if (this.paused) Sound.set({});
+  }
+
+  // ---------------- per-frame ----------------
+  // Keep the game smooth on slow phones. Only if it stays clearly slow (under 30 fps for a few seconds) does
+  // it step down: first the shadows, then a little resolution, then the glow, then a little more resolution
+  // (never below 70%). When frames are fast again for a while it steps back up. Settings can switch it off.
+  adapt(raw) {
+    if (this.paused || document.hidden || raw > 0.5) { this.adaptT = 0; this.adaptSum = 0; this.adaptN = 0; return; }
+    if (this.state !== 'voyage' && this.state !== 'ghat') { this.adaptGrace = 6; return; }
+    if (this.noAdapt || save.autoQ === false) { if (this.qLevel) this.setLevel(0); return; }
+    // the first seconds of a trip are busy (loading shaders, building the ghat): do not judge them
+    if ((this.adaptGrace ?? 6) > 0) { this.adaptGrace = (this.adaptGrace ?? 6) - raw; return; }
+    this.adaptT = (this.adaptT || 0) + raw; this.adaptSum = (this.adaptSum || 0) + raw; this.adaptN = (this.adaptN || 0) + 1;
+    if (this.adaptT < 3) return;
+    const fps = this.adaptN / this.adaptSum;
+    this.adaptT = this.adaptSum = this.adaptN = 0;
+    this.upCD = Math.max(0, (this.upCD || 0) - 3);
+    if (fps < 30 && this.qLevel < this.qLevels().length - 1) {
+      // if we had just stepped up and it was too much, stay at this level for a minute
+      if (this.justUp) this.upCD = 60;
+      this.justUp = false;
+      this.setLevel(this.qLevel + 1);
+    } else if (fps > 50) {
+      this.fastT = (this.fastT || 0) + 3;
+      if (this.fastT >= 9 && this.qLevel > 0 && this.upCD <= 0) { this.fastT = 0; this.justUp = true; this.setLevel(this.qLevel - 1); }
+    } else { this.fastT = 0; this.justUp = false; }
+  }
+
+  // the steps, from the chosen quality down
+  qLevels() {
+    return [
+      { res: 1, shadows: true, bloom: true },
+      { res: 1, shadows: false, bloom: true },
+      { res: 0.85, shadows: false, bloom: true },
+      { res: 0.85, shadows: false, bloom: false },
+      { res: 0.7, shadows: false, bloom: false }
+    ];
+  }
+
+  setLevel(i) {
+    this.qLevel = i;
+    const L = this.qLevels()[i];
+    const sh = this.high && L.shadows;
+    if (this.sky.sun.castShadow !== sh) { this.sky.sun.castShadow = sh; this.renderer.shadowMap.enabled = sh; }
+    if (this.bloom) this.bloom.enabled = L.bloom;
+    if (this.resScale !== L.res) { this.resScale = L.res; this.applyRes(); }
+  }
+
+  applyRes() {
+    this.renderer.setPixelRatio(this.basePR * this.resScale);
+    this.resize();
+  }
+
+  frame() {
+    const now = performance.now();
+    this.adaptFn(now - this.last);
+    const dt = Math.min(0.05, (now - this.last) / 1000);
+    this.last = now;
+    if (!this.paused) {
+      this.clockT += dt;
+      this.hornCD = Math.max(0, (this.hornCD || 0) - dt);
+      if (this.state === 'ghat') this.updateGhat(dt);
+      else if (this.state === 'voyage') this.updateVoyage(dt);
+      else if (this.state === 'sinking') this.updateSinking(dt);
+      else if (this.state === 'results' || this.state === 'menu') this.updateIdle(dt);
+      this.syncMeshes(dt);
+      this.updateCamera(dt);
+      this.updateWorld(dt);
+      this.hud.tick(dt);
+    }
+    if (this.mirror) this.mirror.render(this.renderer, this.scene, this.camera, this.water);
+    if (this.composer) this.composer.render(dt);
+    else this.renderer.render(this.scene, this.camera);
+    if (!this.shown) { this.shown = true; show('loading', false); }
+  }
+
+  adaptFn(ms) {
+    const raw = ms / 1000;
+    this.adapt(raw);
+    if (save.fps) {
+      this.fpsN = (this.fpsN || 0) + 1; this.fpsT = (this.fpsT || 0) + raw;
+      if (this.fpsT > 0.5) {
+        const el = $('fps');
+        el.classList.remove('hide');
+        el.textContent = `${Math.round(this.fpsN / this.fpsT)} fps · ${t(save.autoQ === false ? 'fpsFixed' : 'fpsAuto')} ${this.qLevel ? this.qLevel + '/4' : t('fpsFull')}${this.resScale < 1 ? ' · ' + Math.round(this.resScale * 100) + '%' : ''}${this.high && !this.sky.sun.castShadow ? ' · ' + t('fpsNoSh') : ''}`;
+        this.fpsN = 0; this.fpsT = 0;
+      }
+    } else $('fps')?.classList.add('hide');
+  }
+
+  updateIdle(dt) {
+    // the rival and traffic keep moving gently behind menus
+    this.traffic.update(dt, this.clockT, this.player, 0.2);
+  }
+
+  updateGhat(dt) {
+    const R = this.R, leg = this.leg, spec = this.player.spec;
+    const dm = dt * GHAT_MIN_PER_SEC;
+    R.mins += dm;
+    R.fare = +$('gFare').value;
+    R.limit = +$('gLimit').value;
+    // passengers arrive; more pick the cheaper launch
+    const rate = R.mins < R.sched ? (leg.crowd * 0.78) / leg.ghatLead : leg.lateCrowd;
+    const arrivals = rate * dm;
+    const share = R.rivalLeft ? 0.97 : clamp(0.5 + (R.rivalFare - R.fare) * 0.009, 0.08, 0.92);
+    R.pool += arrivals * share;
+    if (!R.rivalLeft) R.rpool += arrivals * (1 - share);
+    const target = Math.min(R.pool, R.limit);
+    if (R.boarded < target) R.boarded = Math.min(target, R.boarded + GANGWAY_RATE * dm);
+    if (!R.rivalLeft) R.rboarded = Math.min(R.rpool, this.rival.spec.capacity * 1.15, R.rboarded + GANGWAY_RATE * dm);
+    const lf = R.boarded / spec.capacity;
+    this.player.setLoad(lf);
+    this.pMesh.userData.setLoad(lf);
+    this.rMesh.userData.setLoad(R.rboarded / this.rival.spec.capacity);
+
+    // the rival reacts to your fare
+    R.fareT -= dt;
+    if (R.fareT <= 0 && !R.rivalLeft) {
+      R.fareT = 5;
+      const name = launchName(this.rival.spec);
+      if (R.fare < R.rivalFare - 15 && R.rivalFare > leg.fareMin + 20) {
+        R.rivalFare -= 10;
+        this.hud.gToast(t('g_priceCut', { name, f: '৳' + R.rivalFare }));
+      } else if (R.fare > R.rivalFare + 30 && R.rivalFare < leg.fareBase + 30) {
+        R.rivalFare += 10;
+        this.hud.gToast(t('g_priceUp', { name, f: '৳' + R.rivalFare }));
+      }
+    }
+    R.shoutT -= dt;
+    if (R.shoutT <= 0) { R.shoutT = 6 + Math.random() * 4; if (this.hud.gToastT <= 0) this.hud.gToast(t(['k1', 'k2', 'k3', 'k4'][Math.floor(Math.random() * 4)])); }
+    this.updateRivalDeparture();
+    this.stepRival(dt);
+    this.traffic.update(dt, this.clockT, this.player, 0.2);
+
+    this.hud.ghat({
+      mins: R.mins, sched: R.sched, fare: R.fare, rivalFare: R.rivalFare, rivalName: launchName(this.rival.spec), rivalLeft: R.rivalLeft,
+      limit: R.limit, boarded: R.boarded, cap: spec.capacity, waiting: R.pool - R.boarded
+    });
+    Sound.set({ engine: 0.2, rpm: 0.1, water: 0.3, crowd: 1 });
+  }
+
+  updateRivalDeparture() {
+    const R = this.R;
+    if (!R.rivalLeft && R.mins >= R.rivalDepart) {
+      R.rivalLeft = true;
+      this.ai.mode = 'undock';
+      this.rivalUndock = new Undock(this.rival, this.river);
+      this.rival.setLoad(R.rboarded / this.rival.spec.capacity);
+      this.rival.throttle = 2;
+      const msg = t('g_rivalLeft', { name: launchName(this.rival.spec) });
+      if (this.state === 'ghat') this.hud.gToast(msg); else this.hud.toast(msg, '', 3, 1);
+    }
+  }
+
+  stepRival(dt) {
+    if (this.ai.mode === 'undock') {
+      if (this.rivalUndock.update(dt)) { this.ai.mode = 'race'; this.rival.throttle = 2; }
+      return;
+    }
+    const steer = this.ai.update(dt, this.traffic, this.player);
+    if (this.ai.mode === 'race') {
+      const w = this.river.waves(this.rival.s);
+      const rc = this.river.current(this.rival.s, this.rival.x), rd = this.river.dir(this.rival.s);
+      this.rival.update(dt, steer, { speedMul: this.ai.speedMul || 1, rollForce: w * 0.04 * Math.sin(this.clockT * 0.9 + 2), currentX: Math.sin(rd) * rc, currentZ: -Math.cos(rd) * rc });
+      this.rival.roll = clamp(this.rival.roll, -0.15, 0.15);
+      this.collideRival(dt);
+    }
+  }
+
+  // The rival is solid too: it cannot pass through banks, bridge piers, landings, sandbanks or other boats.
+  collideRival(dt) {
+    const b = this.rival, river = this.river;
+    const circles = b.circles();
+    let slow = 0;
+    for (const c of circles) {
+      // banks
+      const s = -c.z, lat = c.x - river.center(s);
+      const pen = Math.abs(lat) + c.r / Math.cos(river.dir(s)) - (river.width(s) / 2 - 3);
+      if (pen > 0) { b.x -= Math.sign(lat) * pen; slow = Math.max(slow, 0.6); }
+      // piers, jetties and moored launches
+      for (const o of this.obstacles) {
+        if (Math.abs(o.s - s) > 40) continue;
+        const dx = c.x - o.x, dz = c.z + o.s, d = Math.hypot(dx, dz), min = c.r + o.r;
+        if (d >= min || d < 0.001) continue;
+        b.x += (dx / d) * (min - d);
+        b.s -= (dz / d) * (min - d);
+        slow = Math.max(slow, 1.2);
+      }
+    }
+    // sandbanks: run aground, like the player
+    const bow = circles[circles.length - 1];
+    if (river.charDepth(bow.x, -bow.z).v > 1) slow = Math.max(slow, 2);
+    // traffic: the smaller vessel is shoved aside, the rival slows down
+    for (const v of this.traffic.list) {
+      if (Math.abs(v.s - b.s) > b.len + v.len) continue;
+      const vc = this.traffic.circles(v);
+      let hit = false;
+      for (const a of circles) {
+        for (const c of vc) {
+          const dx = a.x - c.x, dz = a.z - c.z, d = Math.hypot(dx, dz), min = a.r + c.r;
+          if (d >= min || d < 0.001) continue;
+          const push = min - d;
+          const k = v.kind === 'boat' ? 0.15 : v.kind === 'bulk' ? 0.9 : 0.5;    // how much of the overlap the rival takes (a heavy bulk carrier barely gives way)
+          b.x += (dx / d) * push * k;
+          b.s -= (dz / d) * push * k;
+          const away = v.x > a.x ? 1 : -1;
+          v.off += away * push * (1 - k);
+          v.targetOff = v.off + away * 30;
+          v.horned = true;
+          hit = true;
+        }
+      }
+      if (hit) slow = Math.max(slow, v.kind === 'boat' ? 0.4 : 1.4);
+    }
+    if (slow) b.v *= Math.max(0, 1 - slow * dt);
+  }
+
+  envFor(p) {
+    const river = this.river, tt = this.clockT;
+    const w = river.waves(p.s);
+    const waveDir = river.dir(p.s) + 0.9;
+    const beamOn = 0.35 + 0.65 * Math.abs(Math.sin(p.heading - waveDir));
+    let rollForce = w * beamOn * (0.06 * Math.sin(tt * 0.83) + 0.035 * Math.sin(tt * 1.37 + 1.3) + 0.02 * Math.sin(tt * 2.9));
+    // in a storm, driving hard into the steep waves makes her slam and lurch: slowing down helps
+    const st = (this.R && p === this.player) ? this.R.storm || 0 : 0;
+    if (st > 0) rollForce *= 1 + st * Math.max(0, Math.abs(p.v) - 5) / 14;
+    // the rival's wash when it passes close
+    const r = this.rival;
+    const ds = r.s - p.s, dx = r.x - p.x;
+    if (Math.abs(ds) < p.len && Math.abs(dx) < 50 && Math.abs(r.v) > 5) rollForce += -Math.sign(dx) * 0.05 * (1 - Math.abs(dx) / 50);
+    // the current carries her downstream; the wind pushes her high sides sideways (most when she is slow)
+    const c = river.current(p.s, p.x), d = river.dir(p.s);
+    const env = { rollForce, pitch: w * 0.02 * Math.sin(tt * 1.1), drag: this.drag || 0, currentX: Math.sin(d) * c, currentZ: -Math.cos(d) * c };
+    if (this.R) {
+      const cross = this.R.windX * Math.cos(p.heading) + this.R.windZ * Math.sin(p.heading);
+      env.pushSide = cross * 0.045 / (1 + Math.abs(p.v) / 6);
+      env.rollForce += cross * 0.0025;
+    }
+    return env;
+  }
+
+  updateVoyage(dt) {
+    const R = this.R, p = this.player, river = this.river, spec = p.spec;
+    R.mins += dt * RIVER_MIN_PER_SEC;
+    this.input.update(dt);
+    // wind: the steady breeze with slow gusts, and the storm's north-westerly squall on top
+    {
+      const gust = 1 + 0.25 * Math.sin(this.clockT * 0.31) + 0.15 * Math.sin(this.clockT * 1.07);
+      const st = R.storm || 0, sq = st * 14 * (1 + 0.3 * Math.sin(this.clockT * 0.7));
+      R.windX = Math.sin(R.windA) * R.windV * gust - 0.7 * sq;
+      R.windZ = Math.cos(R.windA) * R.windV * gust - 0.7 * sq;
+    }
+    this.updateRivalDeparture();
+
+    if (this.undock) {
+      if (this.undock.update(dt)) {
+        this.undock = null;
+        this.input.reset();
+        this.input.enabled = true;
+        p.throttle = 1;
+        this.hud.toast(t('v_go'), 'good', 4, 2);
+      }
+    } else {
+      p.update(dt, this.input.steer, this.envFor(p));
+      this.drag = 0;
+      this.collide(dt);
+    }
+    // coaching while the player backs out of the berth
+    if (R.undockStage === 1 && Math.hypot(p.x - R.berthX, p.s - R.berthS) > p.len + 6) {
+      R.undockStage = 2;
+      const rel = Math.atan2(Math.sin(river.dir(p.s) - p.heading), Math.cos(river.dir(p.s) - p.heading));
+      this.hud.toast(t('v_clear', { d: t(rel > 0 ? 'dir_R' : 'dir_L') }), 'good', 6, 2);
+    } else if (R.undockStage === 2 && Math.abs(Math.atan2(Math.sin(p.heading - river.dir(p.s)), Math.cos(p.heading - river.dir(p.s)))) < 0.45 && p.v > 0.5) {
+      R.undockStage = 3;
+      this.hud.toast(t('v_go'), 'good', 4, 2);
+    }
+    this.stepRival(dt);
+    if (this.ai.docked && !R.rivalDocked) {
+      R.rivalDocked = true;
+      this.ropes.throwFrom(this.rMesh, this.rival, this.ai.berth, this.leg.pierSide);
+      if (!R.docked) { R.rivalFirst = true; this.hud.toast(t('w_rivalDocked', { name: launchName(this.rival.spec) }), '', 3.5, 1); }
+    }
+    this.traffic.update(dt, this.clockT, p, river.waves(p.s));
+
+    // the bulkhead that comes down your lane
+    if (!R.headOnDone && p.s > this.leg.headOnAt * river.L) {
+      R.headOnDone = true;
+      const off = p.x - river.center(p.s + 620);
+      R.headOn = this.traffic.spawn('bulk', p.s + 620, { dir: -1, v: 5.5, off, headOn: true });
+      this.hud.toast(t('w_bulk'), 'warn', 4.5, 3);
+      Sound.horn();
+    }
+    const ho = R.headOn;
+    const hornUrgent = ho && !ho.horned && this.traffic.list.includes(ho) && ho.s - p.s > 0 && ho.s - p.s < 600;
+
+    // roll and comfort
+    const cap = p.capsizeAngle();
+    const frac = Math.abs(p.roll) / cap;
+    R.maxRoll = Math.max(R.maxRoll, Math.abs(p.roll));
+    if (frac > 0.45) R.comfort -= (frac - 0.45) * 22 * dt;
+    if (R.lf > 1) R.comfort -= (R.lf - 1) * 0.5 * dt;
+    R.comfort = clamp(R.comfort, 0, 100);
+    R.rollSaid = Math.max(0, R.rollSaid - dt);
+    if (frac > 0.8 && R.rollSaid <= 0) { this.hud.toast(t('w_capsize'), 'warn', 2.5, 4); R.rollSaid = 3; }
+    else if (frac > 0.55 && R.rollSaid <= 0) { this.hud.toast(t('w_roll'), 'warn', 2.5, 3); R.rollSaid = 4; }
+    if (frac > 0.62 && R.lf > 1.1 && !R.panicSaid) { R.panicSaid = true; setTimeout(() => this.state === 'voyage' && this.hud.toast(t('w_panic'), 'warn', 2.5, 2), 1500); }
+    Sound.alarm(frac > 0.55 ? frac : R.hull < 25 ? 0.5 : 0, dt);
+    if (frac >= 1) { this.startSinking('roll'); return; }
+    if (R.hull <= 0) { this.startSinking('hull'); return; }
+    if (R.hull < 25 && !R.leakSaid) { R.leakSaid = true; this.hud.toast(t('w_leak'), 'warn', 4, 4); }
+
+    // places along the way
+    const zone = river.zone(p.s);
+    if (zone !== R.zone) {
+      if (R.zone && zone === 'z_dhal') this.hud.toast(t('w_dhal'), '', 3, 1);
+      if (R.zone && zone === 'z_meg') this.hud.toast(t('w_meghna'), '', 4, 1);
+      R.zone = zone;
+    }
+    // title cards for towns, bridges and landmarks as they come into view
+    while (R.eventI < this.events.length && p.s > this.events[R.eventI].s - 150) {
+      const e = this.events[R.eventI++];
+      if (p.s < e.s + 200 && !e.quiet) this.hud.title(e);
+      if (!e.big) R.placeName = e;
+    }
+    // warn before each bridge
+    for (const b of this.bridges) {
+      const ahead = b.s - p.s;
+      if (ahead > 0 && ahead < 300 && !R['br' + b.s]) {
+        R['br' + b.s] = true;
+        this.hud.toast(t('w_bridge', { name: getLang() === 'bn' ? b.def.bn : b.def.en }), '', 4.5, 2);
+      }
+    }
+    if (!R.sunsetSaid && this.sky.night > 0.3) { R.sunsetSaid = true; this.hud.toast(t('w_sunset'), '', 3.5, 1); }
+    // the maghrib azan from the mosques on the banks, just after sunset
+    if (!R.azanSaid && R.mins >= 17.4 * 60 + 4) { R.azanSaid = true; Sound.azan(); this.hud.toast(t('w_azan'), '', 4.5, 1); }
+    // the kalbaishakhi: a warning as the sky darkens, and word when it has passed
+    R.storm = stormAt(R.stormPlan, p.s);
+    this.river.stormK = R.storm;
+    if (R.stormPlan) {
+      const ahead = stormAt(R.stormPlan, p.s + 500);
+      if (R.stormSaid === 0 && ahead > 0.05) { R.stormSaid = 1; this.hud.toast(t('w_storm'), 'warn', 6, 3); }
+      if (R.stormSaid === 1 && R.storm > 0.9) R.stormSaid = 2;
+      if (R.stormSaid === 2 && R.storm < 0.25) { R.stormSaid = 3; this.hud.toast(t('w_stormEnd'), '', 4, 1); }
+    }
+
+    // rival position messages
+    const lead = p.s - this.rival.s;
+    const sign = lead > 25 ? 1 : lead < -25 ? -1 : R.aheadSign;
+    if (R.rivalLeft && sign !== R.aheadSign && R.aheadSign !== 0 && !this.ai.docked) {
+      const name = launchName(this.rival.spec);
+      this.hud.toast(sign > 0 ? t('w_youPass', { name }) : t('w_rivalPass', { name }), sign > 0 ? 'good' : '', 2.5, 1);
+    }
+    R.aheadSign = sign;
+
+    // wrong way
+    let rel = p.heading - river.dir(p.s);
+    while (rel > Math.PI) rel -= Math.PI * 2;
+    while (rel < -Math.PI) rel += Math.PI * 2;
+    R.wrongCD = Math.max(0, R.wrongCD - dt);
+    if (Math.abs(rel) > 2 && p.v > 2 && R.wrongCD <= 0) { this.hud.toast(t('w_wrongWay'), 'warn', 2.5, 2); R.wrongCD = 6; }
+
+    this.updateDocking(dt);
+    if (this.state !== 'voyage') return;
+
+    R.fuel += FUEL_POWER[p.throttle] * FUEL_RATE * (spec.len / 75) * dt;
+
+    this.hud.river({
+      zone, place: R.placeName, toName: 'p_cha', km: Math.max(0, (this.dockBerth.s - p.s) / this.dockBerth.s * 105).toFixed(1),   // the real trip is about 105 km
+      mins: R.mins, due: R.due, me: clamp(p.s / this.dockBerth.s, 0, 1), riv: clamp(this.rival.s / this.dockBerth.s, 0, 1),
+      roll: p.roll, pax: R.boarded, cap: spec.capacity, comfort: R.comfort, hull: R.hull, speed: p.v, throttle: p.throttle, hornUrgent,
+      windRel: Math.atan2(R.windX, -R.windZ) - p.heading, windKmh: Math.hypot(R.windX, R.windZ) * 3.6
+    });
+    Sound.set({ engine: 0.45 + Math.abs(p.throttle) * 0.15, rpm: Math.abs(p.throttle) / 3, water: 0.35 + Math.abs(p.v) / 30, crowd: 0.08 + (frac > 0.6 ? 0.5 : 0) + R.storm * 0.3, wind: river.waves(p.s) * 0.6 + R.storm * 0.6, rain: clamp((R.storm - 0.25) / 0.6, 0, 1) });
+  }
+
+  updateDocking(dt) {
+    const R = this.R, p = this.player, B = this.dockBerth;
+    const toGo = B.s - p.s;
+    if (toGo < 1400 && !R.currentSaid) { R.currentSaid = true; this.hud.toast(t('w_current'), '', 6, 2); }
+    if (toGo < 650 && !R.dockSaid) { R.dockSaid = true; this.hud.toast(t('w_dock'), '', 5, 2); }
+    this.marker.visible = toGo < 900 && !R.docked;
+    if (this.marker.visible) {
+      // a rectangle on the water the size of the launch
+      this.marker.position.set(B.x, 0.25, -B.s);
+      this.marker.scale.set(p.beam * 0.75, p.len * 0.72, 1);
+      this.marker.rotation.z = -B.h;
+      this.marker.material.opacity = 0.5 + Math.sin(this.clockT * 4) * 0.3;
+    }
+    const dx = p.x - B.x, ds = p.s - B.s;
+    let dh = p.heading - B.h;
+    while (dh > Math.PI) dh -= Math.PI * 2;
+    while (dh < -Math.PI) dh += Math.PI * 2;
+    const inZone = Math.abs(dx) < 9 && Math.abs(ds) < 18;
+    if (inZone && Math.abs(dh) < 0.3) {
+      if (Math.abs(p.v) < 2.4) {
+        R.dockHold += dt;
+        if (R.dockHold < 0.1) { this.hud.toast(t('w_docking'), 'good', 2, 2); this.ropes.throwFrom(this.pMesh, p, B, this.leg.pierSide); }
+        if (R.dockHold > 1.2 && !R.ropesSaid) { R.ropesSaid = true; this.hud.toast(t('w_ropes'), 'good', 2.5, 2); }
+        // the ropes hold her against the current
+        p.v *= Math.max(0, 1 - dt * 1.5); p.side *= Math.max(0, 1 - dt * 2);
+        p.s += (B.s - p.s) * Math.min(1, dt * 0.6);
+        // the crew pull her in
+        p.x += (B.x - p.x) * Math.min(1, dt * 0.8);
+        p.heading += (B.h - p.heading) * Math.min(1, dt * 0.8);
+        if (R.dockHold > 2.4) this.finishRun();
+      } else {
+        if (R.dockHold > 0) this.ropes.release(p);
+        R.dockHold = 0;
+        if (!R.slowSaid) { R.slowSaid = true; this.hud.toast(t('w_dockSlow'), 'warn', 2, 2); setTimeout(() => { if (this.R) this.R.slowSaid = false; }, 3000); }
+      }
+    } else { if (R.dockHold > 0) { this.ropes.release(p); R.ropesSaid = false; } R.dockHold = 0; }
+    if (ds > 160 && !R.passedSaid) { R.passedSaid = true; this.hud.toast(t('w_passed'), 'warn', 4, 2); }
+    if (ds < 100) R.passedSaid = false;
+  }
+
+  // banks, pontoons, chars, traffic and the rival
+  collide(dt) {
+    const R = this.R, p = this.player, river = this.river, side = this.leg.pierSide;
+    R.bankCD = Math.max(0, R.bankCD - dt);
+    R.groundCD = Math.max(0, R.groundCD - dt);
+    const circles = p.circles();
+    // banks and pontoons
+    const hitWall = (sgn, rel, pontoon) => {
+      const impact = Math.max(0, sgn * Math.sin(rel) * p.v + Math.abs(p.side) * 0.5);
+      if (impact > 1.6 && R.bankCD <= 0) {
+        R.bankCD = 2;
+        R.hull -= impact * 2.2;
+        R.comfort -= impact * 2;
+        p.kick += -sgn * impact * 0.015;
+        Sound.crash(impact / 6);
+        this.hud.toast(t(pontoon ? 'w_hardDock' : 'w_bank'), 'warn', 2.5, 3);
+      }
+      // scraping slows the launch a little; a real impact slows it a lot
+      this.drag = Math.max(this.drag, impact > 1.6 ? 1.2 : 0.25);
+      p.yawRate *= 0.95;
+    };
+    const v3 = this.tmpV || (this.tmpV = new THREE.Vector3());
+    for (const c of circles) {
+      // pontoons: test in the ghat's own (rotated) space, where the outer edge is a straight line
+      let atPontoon = false;
+      for (const gh of this.ghats) {
+        v3.set(c.x, 0, c.z);
+        gh.g.worldToLocal(v3);
+        if (Math.abs(v3.z) > gh.len / 2 + c.r) continue;
+        atPontoon = true;
+        const ox = gh.g.userData.outerX;
+        const pen = side > 0 ? v3.x + c.r - ox : ox - (v3.x - c.r);
+        if (pen > 0) {
+          const th = -gh.g.rotation.y;
+          p.x -= side * pen * Math.cos(th);
+          p.s += side * pen * Math.sin(th);
+          hitWall(side, p.heading - th, true);
+        }
+      }
+      // banks
+      const s = -c.z;
+      const lat = c.x - river.center(s);
+      const sgn = Math.sign(lat);
+      if (atPontoon && sgn === side) continue;
+      const cosT = Math.cos(river.dir(s));
+      const pen = Math.abs(lat) + c.r / cosT - (river.width(s) / 2 - 3);
+      if (pen > 0) {
+        p.x -= sgn * pen;
+        hitWall(sgn, p.heading - river.dir(s), false);
+      }
+    }
+    // chars: the bow and the middle of the hull
+    const bow = circles[circles.length - 1], mid = circles[2];
+    let ground = 0;
+    for (const c of [bow, mid]) {
+      const cd = river.charDepth(c.x, -c.z);
+      if (cd.v > 1) ground = Math.max(ground, cd.v);
+      else if (cd.v > 0.2 && !R.shallowSaid[cd.hit.c.s]) { R.shallowSaid[cd.hit.c.s] = true; this.hud.toast(t('w_shallow'), 'warn', 2.5, 2); }
+    }
+    if (ground) {
+      if (p.v > 0) {
+        if (R.groundCD <= 0 && p.v > 2) {
+          R.groundCD = 4;
+          R.hull -= p.v * 1.3;
+          R.comfort -= 6 + p.v;
+          p.kick += 0.05;
+          Sound.crash(0.6);
+          this.hud.toast(t('w_ground'), 'warn', 4, 3);
+        }
+        p.v = Math.max(0, p.v - 9 * dt * ground);
+        p.yawRate *= 0.85;
+      }
+    }
+    // bridge piers and landing stages
+    R.pierCD = Math.max(0, R.pierCD - dt);
+    for (const o of this.obstacles) {
+      if (Math.abs(o.s - p.s) > p.len) continue;
+      for (const c of circles) {
+        const dx = c.x - o.x, dz = c.z + o.s, d = Math.hypot(dx, dz), min = c.r + o.r;
+        if (d >= min || d < 0.001) continue;
+        const nx = dx / d, nz = dz / d;
+        p.x += nx * (min - d);
+        p.s -= nz * (min - d);
+        // how hard we ran into it: speed along the line into the obstacle
+        const impact = Math.max(0, -(p.fwdX * nx + p.fwdZ * nz) * p.v) + Math.abs(p.side) * 0.5;
+        this.drag = Math.max(this.drag, impact > 1.6 ? 1.4 : 0.3);
+        if (impact > 1.6 && R.pierCD <= 0) {
+          R.pierCD = 2;
+          R.hull -= impact * 2.2;
+          R.comfort -= impact * 2.5;
+          p.kick += (nx * Math.cos(p.heading) + nz * Math.sin(p.heading)) * impact * 0.02;
+          p.v *= 0.4;
+          Sound.crash(impact / 6);
+          this.hud.toast(t('w_pier'), 'warn', 3, 3);
+        }
+        break;
+      }
+    }
+    // other vessels
+    const hitWith = (circlesB, kind, onHit) => {
+      for (const a of circles) for (const b of circlesB) {
+        const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz), min = a.r + b.r;
+        if (d < min && d > 0.001) {
+          const push = (min - d);
+          p.x += (dx / d) * push;
+          p.s -= (dz / d) * push;
+          onHit(dx / d, dz / d);
+          return true;
+        }
+      }
+      return false;
+    };
+    for (const v of this.traffic.list) {
+      if (Math.abs(v.s - p.s) > 120) continue;
+      const dist = Math.hypot(v.x - p.x, v.s - p.s);
+      if (v.kind === 'boat' && dist < 32 && p.v > 9 && !v.washed) {
+        v.washed = true; v.rock = 0.12; R.washes++;
+        if (!R.washSaid) { R.washSaid = true; this.hud.toast(t('w_wash'), '', 2.5, 1); }
+      }
+      hitWith(this.traffic.circles(v), v.kind, (nx, nz) => {
+        // the other vessel is shoved aside too, so nothing gets pinned
+        const away = v.x > p.x ? 1 : -1;
+        v.off += away * (v.kind === 'boat' ? 1.5 : 0.5);
+        v.targetOff = v.off + away * 40;
+        v.horned = true;
+        if (v.hitCD > 0) return;
+        // how fast the two hulls are really closing on each other (a scrape alongside barely counts)
+        const tv = v.v * (v.ease ?? 1) * (v.cross ? 0.15 : 1);
+        const rvx = p.fwdX * p.v - Math.sin(v.heading) * tv, rvz = p.fwdZ * p.v + Math.cos(v.heading) * tv;
+        const closing = Math.max(0, -(rvx * nx + rvz * nz)) + 0.25 * Math.hypot(rvx, rvz);
+        if (closing < 2) return;   // a gentle nudge, not a collision
+        v.hitCD = 2.5;
+        const big = v.kind !== 'boat';
+        const rel = Math.max(1, closing);
+        R.hull -= big ? rel * 2.6 : rel * 0.15;
+        R.comfort -= big ? rel * 2.2 : 3;
+        if (!big) R.boatHits++;
+        p.kick += nx * rel * (big ? 0.02 : 0.006);
+        p.v *= big ? 0.35 : 0.8;
+        Sound.crash(big ? rel / 8 : 0.25);
+        this.hud.toast(t(big ? 'w_hit' : 'w_hitSmall'), 'warn', 3, 3);
+      });
+    }
+    // the rival is solid always: moored at the ghat, backing out, racing or docking
+    {
+      const rv = this.rival;
+      hitWith(rv.circles(), 'rival', (nx, nz) => {
+        // how fast the two hulls are closing (backing gently against her is a nudge, not a crash)
+        const rvx = p.fwdX * p.v - rv.fwdX * rv.v, rvz = p.fwdZ * p.v - rv.fwdZ * rv.v;
+        const closing = Math.max(0, -(rvx * nx + rvz * nz));
+        this.drag = Math.max(this.drag, closing > 1.2 ? 1.4 : 0.4);
+        if (closing < 1.2 || (this.rivalHitCD || 0) > this.clockT) return;
+        this.rivalHitCD = this.clockT + 2.5;
+        const rel = Math.max(1, closing + 1);
+        R.hull -= rel * 2;
+        R.comfort -= rel * 2;
+        p.kick += nx * rel * 0.02;
+        p.v *= 0.4;
+        // a racing rival is knocked aside; a moored or berthing one is held by her ropes
+        if (this.ai.mode === 'race') rv.x -= nx * 2;
+        Sound.crash(rel / 8);
+        this.hud.toast(t('w_hit'), 'warn', 3, 3);
+      });
+    }
+    R.hull = clamp(R.hull, 0, 100);
+  }
+
+  startSinking(cause) {
+    this.state = 'sinking';
+    this.R.sinkCause = cause;
+    this.input.enabled = false;
+    this.R.sinkT = 0;
+    this.R.sinkDir = Math.sign(this.player.roll) || 1;
+    Sound.fadeAll(4);
+    Sound.crash(1);
+    show('hud', false);
+    this.marker.visible = false;
+    $('vignette').style.opacity = 0;
+  }
+
+  updateSinking(dt) {
+    const R = this.R, p = this.player;
+    R.sinkT += dt;
+    p.v *= 1 - dt * 0.6;
+    p.roll += R.sinkDir * (0.18 + R.sinkT * 0.12) * dt;
+    p.roll = clamp(p.roll, -1.45, 1.45);
+    p.x += p.fwdX * p.v * dt;
+    p.s += Math.cos(p.heading) * p.v * dt;
+    this.sinkY = R.sinkT > 2.2 ? -(R.sinkT - 2.2) * 0.9 : 0;
+    if (R.sinkT > 6.5 && !R.sunkShown) {
+      R.sunkShown = true;
+      save.sunk++; save.runs++; persist();
+      this.hud.sunk({ pax: R.boarded, cap: p.spec.capacity, cause: R.sinkCause });
+      show('sunk', true);
+      $('sunkAgain').onclick = () => { show('sunk', false); this.again(); };
+      $('sunkMenu').onclick = () => this.toMenu();
+    }
+  }
+
+  finishRun() {
+    const R = this.R, p = this.player, spec = p.spec;
+    this.state = 'results';
+    R.docked = true;
+    this.input.enabled = false;
+    p.throttle = 0; p.v = 0;
+    this.marker.visible = false;
+    show('hud', false);
+    $('vignette').style.opacity = 0;
+    Sound.horn(true);
+    Sound.ding();
+    Sound.set({ engine: 0.1, rpm: 0, water: 0.3, crowd: 0.8 });
+
+    const beatRival = !R.rivalFirst;
+    const late = R.mins - R.due;
+    const fares = R.boarded * R.fare;
+    const fuel = Math.round(R.fuel);
+    const damage = Math.round((100 - R.hull) * REPAIR_PER_PCT);
+    const profit = fares - fuel - damage - R.fines;
+    const pts = {
+      profit: Math.round(profit / 100),
+      time: late <= 0 ? 600 + Math.min(150, Math.round(-late * 5)) : Math.max(0, Math.round(600 - late * 20)),
+      safety: Math.max(0, Math.round(R.comfort * 5 + R.hull * 3 - Math.max(0, R.lf - 1) * 600 - R.washes * 40 - R.boatHits * 120)),
+      rival: beatRival ? 400 : 0
+    };
+    const score = Math.max(0, pts.profit + pts.time + pts.safety + pts.rival);
+    const prev = save.best[this.leg.id] || 0;
+    const newBest = score > prev;
+    if (newBest) save.best[this.leg.id] = score;
+    save.bank = Math.max(0, save.bank + profit);
+    save.runs++;
+    persist();
+    this.hud.results({
+      arrive: R.mins, due: R.due, late, pax: R.boarded, fare: R.fare, fares, fuel, damage, fines: R.fines, profit,
+      pts, score, newBest, beatRival, rivalName: launchName(this.rival.spec)
+    });
+    setTimeout(() => {
+      if (this.state !== 'results') return;
+      this.hud.toast(t('w_docked'), 'good', 2, 3);
+      show('results', true);
+      show('hud', false);
+      $('resAgain').onclick = () => { show('results', false); this.again(); };
+      $('resMenu').onclick = () => this.toMenu();
+    }, 1800);
+    show('hud', true);
+    this.hud.toast(t('w_docked'), 'good', 2, 4);
+  }
+
+  again() {
+    this.setupRun();
+    this.startGhat();
+  }
+
+  // ---------------- meshes, camera, world ----------------
+  syncMeshes(dt) {
+    const tt = this.clockT;
+    for (const [b, m, ph] of [[this.player, this.pMesh, 0], [this.rival, this.rMesh, 1.7]]) {
+      m.position.set(b.x, Math.sin(tt * 1.2 + ph) * 0.12 + (b === this.player ? (this.sinkY || 0) : 0), -b.s);
+      m.rotation.set(0, -b.heading, 0);
+      m.userData.body.rotation.z = -b.roll;
+      m.userData.body.rotation.x = b.pitch + Math.sin(tt * 0.9 + ph) * 0.004;
+    }
+    if (this.state !== 'sinking') this.sinkY = 0;
+    // white water at the bow, along the sides and behind the stern; spray flying off the bow
+    const night = this.sky ? this.sky.night : 0;
+    for (const [b, m] of [[this.player, this.pMesh], [this.rival, this.rMesh]]) {
+      m.userData.foam?.userData.update(dt, b.v, Math.abs(b.throttle) / 3, night);
+      const sp = b.v;
+      if (sp > 4.5 && Math.abs(b.s - this.player.s) < 400) {
+        const waves = this.river.waves(b.s);
+        const rate = (sp - 4.5) * (1.2 + waves * 3) * dt;
+        const n = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
+        const fx = b.fwdX, fz = b.fwdZ, rx = Math.cos(b.heading), rz = Math.sin(b.heading), hl = b.len / 2;
+        for (let i = 0; i < n; i++) {
+          const sd = Math.random() < 0.5 ? -1 : 1, along = 0.78 + Math.random() * 0.15;
+          const off = b.beam * 0.5 * (1 - (along - 0.78) * 3.5);
+          const out = 1.5 + Math.random() * 2.5, up = 1.5 + Math.random() * (2 + waves * 3);
+          this.spray.emit(b.x + fx * hl * along + rx * sd * off, 0.6, -b.s + fz * hl * along + rz * sd * off,
+            rx * sd * out + fx * sp * 0.6, up, rz * sd * out + fz * sp * 0.6);
+        }
+      }
+    }
+    // diesel smoke from the exhaust stacks: thicker when the engine works harder
+    this.R.smokeT = (this.R.smokeT || 0) - dt;
+    if (this.R.smokeT <= 0 && this.state !== 'menu') {
+      this.R.smokeT = 0.16;
+      const v = this.tmpS || (this.tmpS = new THREE.Vector3());
+      for (const [b, m] of [[this.player, this.pMesh], [this.rival, this.rMesh]]) {
+        const st = m.userData.stacks;
+        if (!st || Math.abs(b.s - this.player.s) > 900) continue;
+        const k = Math.abs(b.throttle) / 3;
+        for (const s of st) { s.getWorldPosition(v); this.smoke.emit(v.x, v.y, v.z, k, b.fwdX * b.v, b.fwdZ * b.v); }
+      }
+    }
+    // foam on the water: propeller wash, bow waves and the spreading V of the wake
+    this.R.wakeT -= dt;
+    if (this.R.wakeT <= 0) {
+      this.R.wakeT = 0.14;
+      const rnd = Math.random;
+      const foam = (b, len, beam, h, sp, scale, full = true) => {
+        const fx = Math.sin(h), fz = -Math.cos(h), rx = Math.cos(h), rz = Math.sin(h);
+        const k = Math.min(1, Math.abs(sp) / 12);
+        // churned water behind the stern (ahead of it when going astern)
+        const st = sp > 0 ? -0.5 : -0.4;
+        this.wake.emit(b.x + fx * len * st + (rnd() - 0.5) * beam * 0.3, -b.s + fz * len * st, -h + (rnd() - 0.5) * 0.6, beam * 0.85, beam * 1.3,
+          (0.35 + 0.6 * k) * scale, { life: full ? 6 + 7 * k : 5, grow: 0.2, spin: (rnd() - 0.5) * 0.15 });
+        if (sp < 2) return;
+        for (const sd of [-1, 1]) {
+          if (!full) {
+            const bx = b.x + fx * len * 0.4 + rx * sd * beam * 0.5, bz = -b.s + fz * len * 0.4 + rz * sd * beam * 0.5;
+            this.wake.emit(bx, bz, -h + sd * 0.35, 2 * scale, 6 * scale, 0.5 * k * scale, { vx: rx * sd * sp * 0.3, vz: rz * sd * sp * 0.3, life: 4, grow: 0.2 });
+            continue;
+          }
+          // wake arms leave the bow shoulders and drift outward: the V of a real wake
+          const bx = b.x + fx * len * 0.4 + rx * sd * beam * 0.5, bz = -b.s + fz * len * 0.4 + rz * sd * beam * 0.5;
+          const out = sp * 0.3;
+          this.wake.emit(bx, bz, -h + sd * 0.35, 2.6 * scale, 8 * scale, 0.65 * k * scale, { vx: rx * sd * out, vz: rz * sd * out, life: 8, grow: 0.22 });
+          // the bow wave curling along the hull
+          const wx = b.x + fx * len * 0.3 + rx * sd * beam * 0.56, wz = -b.s + fz * len * 0.3 + rz * sd * beam * 0.56;
+          this.wake.emit(wx, wz, -h + sd * 0.12, 1.6 * scale, len * 0.3, 0.5 * k, { vx: rx * sd * 1.2, vz: rz * sd * 1.2, life: 1.8, grow: 0.6 });
+        }
+      };
+      for (const b of [this.player, this.rival]) if (Math.abs(b.v) > 0.8) foam(b, b.len, b.beam, b.heading, b.v, 1);
+      // other vessels are slower: foam every third tick keeps their trails continuous at a third of the cost
+      this.R.wakeTick = ((this.R.wakeTick || 0) + 1) % 3;
+      for (const v of this.traffic.list) {
+        if (this.R.wakeTick !== 0) break;
+        if (Math.abs(v.s - this.player.s) > 500) continue;
+        if (v.kind === 'boat') continue;   // rowing boats barely leave a trace
+        const sp = v.v * (v.ease ?? 1) * (v.cross ? 0.15 : 1);
+        if (sp < 1.2) continue;
+        foam(v, v.len, v.beam, v.heading, sp, v.kind === 'bulk' ? 0.8 : 0.55, false);
+      }
+    }
+  }
+
+  updateCamera(dt) {
+    const p = this.player, cam = this.camera, tt = this.clockT;
+    const portrait = this.aspect < 1;
+    const base = new THREE.Vector3(p.x, 0, -p.s);
+    const fwd = new THREE.Vector3(p.fwdX, 0, p.fwdZ);
+    const side = this.leg.pierSide;
+    let pos, look, k = 2.2;
+    if (this.state === 'menu' || this.state === 'ghat') {
+      const a = tt * (this.state === 'menu' ? 0.06 : 0.1);
+      const out = this.state === 'menu' ? 95 : 70;
+      pos = base.clone().add(new THREE.Vector3(-side * (out + Math.sin(a) * 25), (this.state === 'menu' ? 30 : 22) + Math.sin(a * 0.7) * 5, -(60 + Math.cos(a) * 35)));
+      // in landscape the ghat panel sits on the right, so keep the launch left of centre
+      look = base.clone().add(new THREE.Vector3(side * (portrait || this.state === 'menu' ? 10 : 34), 9, 40));
+      k = 1;
+    } else if (this.state === 'sinking') {
+      const s = Math.min(1, this.R.sinkT / 6);
+      pos = base.clone().addScaledVector(fwd, -(110 + s * 90)).add(new THREE.Vector3(0, 40 + s * 70, 0));
+      look = base.clone().add(new THREE.Vector3(0, 4, 0));
+      k = 0.8;
+    } else if (this.state === 'results') {
+      const a = tt * 0.08;
+      pos = base.clone().add(new THREE.Vector3(-side * (80 + Math.sin(a) * 20), 30, 60 + Math.cos(a) * 30));
+      look = base.clone().add(new THREE.Vector3(0, 8, 0));
+      k = 0.8;
+    } else {
+      // the player can turn the camera right round the launch (drag), tilt it and zoom (pinch / wheel)
+      const gst = this.input.takeCamera();
+      if (gst.dx || gst.dy || gst.zoom) this.camTouchT = 1.2;
+      this.camYaw -= gst.dx * 0.006;
+      this.camPitch = clamp(this.camPitch + gst.dy * 0.004, -0.6, 1.0);
+      this.camZoom = clamp(this.camZoom + gst.zoom, -0.6, 1.6);
+      this.camTouchT = Math.max(0, (this.camTouchT || 0) - dt);
+      const right = new THREE.Vector3(Math.cos(p.heading), 0, Math.sin(p.heading));
+      const rot = (v, a) => v.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), -a);
+      const ud = this.pMesh.userData, bodyY = ud.body.position.y || 0;
+      if (this.camMode === 'chase' || this.camMode === 'high') {
+        const high = this.camMode === 'high';
+        // the usual spot behind (high: higher and further), as a distance and an elevation angle
+        const back = high ? (p.len * 0.95 + 28) * (portrait ? 1.3 : 1) : (p.len * 0.62 + 24) * (portrait ? 1.25 : 1);
+        const up = high ? p.len * 0.38 + 14 + (portrait ? 14 : 0) : p.len * 0.2 + 11 + (portrait ? 8 : 0);
+        const dist = Math.hypot(back, up) * (1 + this.camZoom);
+        const elev = clamp(Math.atan2(up, back) + this.camPitch * 0.6, 0.04, 1.45);
+        const dir = rot(fwd.clone().negate(), this.camYaw);
+        pos = base.clone().addScaledVector(dir, Math.cos(elev) * dist).add(new THREE.Vector3(0, Math.sin(elev) * dist, 0));
+        // looking far ahead from behind; looking at the launch when the view is turned round
+        const ahead = high ? base.clone().addScaledVector(fwd, p.len * 0.6).add(new THREE.Vector3(0, 6, 0))
+          : base.clone().addScaledVector(fwd, p.len * 0.5 + 150).add(new THREE.Vector3(0, portrait ? -14 : -9, 0));
+        const w = clamp(Math.abs(Math.atan2(Math.sin(this.camYaw), Math.cos(this.camYaw))) / 0.7 + Math.max(0, this.camPitch) * 0.6, 0, 1);
+        look = ahead.lerp(base.clone().add(new THREE.Vector3(0, 7, 0)), w);
+        if (this.camTouchT > 0) k = 6;
+      } else {
+        // on board: the wheelhouse, or out on the left or right bridge wing, free to look all round
+        const wing = this.camMode === 'wingL' ? -1 : this.camMode === 'wingR' ? 1 : 0;
+        // inside the wheelhouse at eye height (it is 2.4 m tall), or standing on the wing
+        const y = (ud.topY || 12) + bodyY + (wing ? 1.6 : 1.75);
+        const z = wing ? ud.bridgeZ : (ud.eyeZ ?? ud.bridgeZ);
+        pos = base.clone().addScaledVector(fwd, z ?? p.len * 0.3).add(new THREE.Vector3(0, y, 0));
+        // the wings stand out past the hull side, so the captain can look down the side to the water
+        if (wing) pos.addScaledVector(right, wing * (p.beam / 2 + 2.2));
+        const yaw = this.camYaw + wing * 0.06;
+        const pitch = -0.05 - (wing ? 0.2 : 0) - this.camPitch * 0.8;
+        const dir = rot(fwd, yaw);
+        look = pos.clone().addScaledVector(dir, 100 * Math.cos(pitch)).add(new THREE.Vector3(0, 100 * Math.sin(pitch), 0));
+        k = 8;
+      }
+    }
+    pos.y = Math.max(pos.y, 2);
+    if (!this.camInit) { cam.position.copy(pos); this.camLook = look.clone(); this.camInit = true; }
+    cam.position.lerp(pos, Math.min(1, dt * k));
+    this.camLook.lerp(look, Math.min(1, dt * k * 1.5));
+    // the camera leans a little with the launch
+    const lean = this.state === 'voyage' ? -p.roll * 0.35 : 0;
+    cam.up.set(Math.sin(lean) * Math.cos(p.heading), Math.cos(lean), Math.sin(lean) * Math.sin(p.heading));
+    cam.lookAt(this.camLook);
+  }
+
+  updateWorld(dt) {
+    const p = this.player, cam = this.camera, river = this.river;
+    const R = this.R, mins = R.mins;
+    // weather: the storm along the route, Dhaka's smog, and mist on the river after dusk
+    const st = this.state === 'voyage' ? R.storm || 0 : 0;
+    const nPrev = this.sky.night;
+    // lightning: random flashes while the storm is at its height, thunder after a delay that grows with distance
+    R.flash = Math.max(0, R.flash - dt * 5);
+    if (st > 0.55) {
+      R.flashT -= dt;
+      if (R.flashT <= 0) {
+        R.flashT = 3 + Math.random() * 9 * (1.6 - st);
+        const far = Math.random();
+        R.flash = 1 - far * 0.6;
+        setTimeout(() => { if (!this.paused) Sound.thunder(far); }, 300 + far * 3500);
+      }
+    }
+    const wx = this.sky.wx;
+    wx.storm = st;
+    wx.smog = clamp(1 - p.s / 1700, 0, 1);
+    wx.mist = clamp((nPrev - 0.35) / 0.4, 0, 1) * (0.55 + 0.45 * clamp(p.s / river.L, 0, 1)) * (1 - st);
+    wx.flash = R.flash;
+    this.sky.update(mins, new THREE.Vector3(p.x, 0, -p.s), cam.position, this.water);
+    // the squall blows from the north-west
+    this.rain.update(dt, clamp((st - 0.25) / 0.6, 0, 1), cam.position, (R.windX || 0) * 0.5, (R.windZ || 0) * 0.5, nPrev);
+    const n = this.sky.night;
+    if (Math.abs(n - this.R.night) > 0.02) {
+      this.R.night = n;
+      for (const m of [this.pMesh, this.rMesh, ...this.mooredSrc]) m.userData.setNight(n);
+      this.river.setNight(n);
+      this.lm.setNight(n);
+      this.sadGhat.userData.setNight(n);
+      this.chaGhat.userData.setNight(n);
+    }
+    const u = this.water.userData.uniforms;
+    u.uTime.value += dt;
+    const w = river.waves(p.s);
+    u.uWave.value = 0.3 + w * 0.9;
+    const k = clamp(p.s / river.L, 0, 1);
+    // the Buriganga is dark and grey-green; the Meghna is wide and silty brown
+    u.uDeep.value.set('#2a302a').lerp(new THREE.Color('#4d4535'), k);
+    u.uShallow.value.set('#46503f').lerp(new THREE.Color('#7d6f52'), k);
+    this.water.position.set(Math.round(cam.position.x / 20) * 20, 0, Math.round(cam.position.z / 20) * 20);
+    this.wake.update(dt, 1 - n * 0.6);
+    this.smoke.update(dt, (R.windX || 0) * 0.5, (R.windZ || 0) * 0.5, n);
+    this.spray.update(dt, n);
+    this.ropes.update(dt);
+    // scenery level of detail, a few times a second
+    this.lodT = (this.lodT || 0) - dt;
+    if (this.lodT <= 0) { this.lodT = 0.25; river.updateLOD(cam.position.x, cam.position.z); }
+    if (this.river.plumes && !this.river.plumes.scaled) {
+      this.river.plumes.scaled = true;
+      this.river.plumes.setScale(this.renderer.domElement.height, this.camera.fov);
+    }
+    this.river.plumes?.update(dt, n);
+    for (const m of [this.pMesh, this.rMesh, ...this.mooredSrc]) m.userData.tick?.(dt);
+    this.lm.update(dt, n, -cam.position.z);
+    // the searchlight goes on once clear of the ghat (it would only dazzle on the pontoon roof)
+    for (const [b, m, berthS] of [[p, this.pMesh, 40], [this.rival, this.rMesh, 150]]) {
+      const away = clamp((b.s - berthS - 60) / 120, 0, 1) * clamp((this.dockBerth.s - b.s) / 150, 0, 1);
+      m.userData.spot.intensity = n * 7000 * away;
+      m.userData.searchMat.emissiveIntensity = n * (0.3 + 0.9 * away);
+      if (b === p) {
+        // the water lights up where the searchlight falls
+        const sp = m.userData.spot, wu = this.water.userData.uniforms;
+        sp.getWorldPosition(wu.uSpotPos.value);
+        sp.target.getWorldPosition(this.tmpT || (this.tmpT = new THREE.Vector3()));
+        wu.uSpotDir.value.copy(this.tmpT).sub(wu.uSpotPos.value).normalize();
+        wu.uSpotI.value = n * away;
+      }
+    }
+    if (this.bloom) {
+      this.bloom.threshold = THREE.MathUtils.lerp(4, 0.85, n);
+      this.bloom.strength = THREE.MathUtils.lerp(0.06, 0.85, n);
+    }
+    // hide the Sadarghat launches once far away
+    const far = p.s > 1300;
+    for (const m of this.moored) m.visible = !far;
+    this.sadGhat.visible = p.s < 1800;
+  }
+
+  resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.aspect = w / h;
+    this.renderer.setSize(w, h, false);
+    if (this.composer) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setSize(w, h);
+      this.bloom.resolution.set(w / 2, h / 2);
+      const pr = this.renderer.getPixelRatio();
+      if (this.mirror) this.mirror.setSize(w * pr, h * pr);
+    }
+    this.camera.aspect = this.aspect;
+    this.camera.fov = (this.aspect < 1 ? 72 : 60) + (['bridge', 'wingL', 'wingR'].includes(this.camMode) ? 6 : 0);
+    this.smoke.setScale(h * (this.renderer.getPixelRatio ? this.renderer.getPixelRatio() : 1), this.camera.fov);
+    this.spray.setScale(h * (this.renderer.getPixelRatio ? this.renderer.getPixelRatio() : 1), this.camera.fov);
+    this.river?.plumes?.setScale(h * (this.renderer.getPixelRatio ? this.renderer.getPixelRatio() : 1), this.camera.fov);
+    this.camera.updateProjectionMatrix();
+  }
+
+  // ---------------- buttons ----------------
+  wire() {
+    $('playB').onclick = () => { Sound.init(); this.startGhat(); };
+    $('departB').onclick = () => this.depart();
+    $('thrUp').onclick = () => this.throttle(1);
+    $('thrDn').onclick = () => this.throttle(-1);
+    $('hornB').onclick = () => this.horn();
+    $('pauseB').onclick = () => this.setPaused(true);
+    $('camB').onclick = () => this.cycleCam();
+    $('pzResume').onclick = () => { this.setPaused(false); this.last = performance.now(); };
+    $('pzQuit').onclick = () => this.toMenu();
+    $('pPrev').onclick = () => this.pickLaunch(-1);
+    $('pNext').onclick = () => this.pickLaunch(1);
+    $('sCtrl').onclick = () => {
+      save.controls = { wheel: 'drag', drag: 'buttons', buttons: 'wheel' }[save.controls] || 'wheel';
+      this.input.mode = save.controls;
+      persist(); this.renderMenu();
+    };
+    $('sQual').onclick = () => { save.quality = { low: 'medium', medium: 'high', high: 'low' }[this.quality]; persist(); location.reload(); };
+    const toggleAuto = () => { save.autoQ = save.autoQ === false; persist(); this.renderMenu(); };
+    const toggleFps = () => { save.fps = !save.fps; persist(); this.renderMenu(); };
+    const toggleSnd = () => { save.mute = !save.mute; Sound.setMuted(save.mute); persist(); this.renderMenu(); };
+    $('sAutoQ').onclick = toggleAuto; $('pzAuto').onclick = toggleAuto;
+    $('pzFps').onclick = toggleFps; $('pzSnd').onclick = toggleSnd;
+    $('sFps').onclick = toggleFps;
+    $('sWx').onclick = () => { save.weather = { auto: 'clear', clear: 'storm', storm: 'auto' }[save.weather] || 'clear'; persist(); this.renderMenu(); };
+    $('sSnd').onclick = toggleSnd;
+    $('sLang').onclick = () => {
+      setLang(getLang() === 'en' ? 'bn' : 'en');
+      save.lang = getLang(); persist();
+      this.hud.clearCache(); this.renderMenu();
+    };
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (this.state === 'voyage' || this.state === 'ghat') this.setPaused(!this.paused);
+      }
+      if (e.code === 'Enter' && this.state === 'ghat' && !this.paused) this.depart();
+      if (e.code === 'KeyC' && this.state === 'voyage') this.cycleCam();
+    });
+  }
+
+  // camera views: behind (default), high, wheelhouse, and the two bridge wings
+  cycleCam() {
+    const order = CAM_MODES;
+    this.camMode = order[(order.indexOf(this.camMode) + 1) % order.length];
+    this.camYaw = 0; this.camPitch = 0; this.camZoom = 0;
+    save.cam = this.camMode; persist();
+    this.resize();
+    this.hud.toast(t('cam_' + this.camMode), '', 1.5, 0);
+  }
+
+  pickLaunch(d) {
+    this.launchIdx = (this.launchIdx + d + LAUNCHES.length) % LAUNCHES.length;
+    save.launch = LAUNCHES[this.launchIdx].id;
+    persist();
+    this.setupRun();
+    this.renderMenu();
+  }
+}

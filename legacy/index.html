@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dhaka to Barisal Launch</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1 data-i="title"></h1>
+    <div class="hbtns"><button id="mute"></button><button id="lang">বাংলা</button></div>
+  </header>
+  <div id="trk"><div id="pl"></div><div id="bar"><i id="barf"></i><em id="ship"></em></div></div>
+  <canvas id="c" aria-label="Pixel scene of a launch on the river"></canvas>
+  <div id="toast" aria-live="polite"></div>
+  <div id="choice" class="hide">
+    <p id="chq"></p>
+    <div class="two"><button id="cha"></button><button id="chb"></button></div>
+  </div>
+  <div id="needs">
+    <div class="n" id="nh"><span data-i="hun"></span><i><b></b></i></div>
+    <div class="n" id="ne"><span data-i="en"></span><i><b></b></i></div>
+    <div class="n" id="nb"><span data-i="bat"></span><i><b></b></i></div>
+  </div>
+  <div id="money"></div>
+  <button id="alertb" class="hide"></button>
+  <div id="acts">
+    <button id="snack"></button><button id="chai"></button>
+    <button id="sleep"></button><button id="charge"></button>
+    <button id="horn"></button>
+  </div>
+  <div id="dockrow" class="hide">
+    <button id="stepb"></button>
+    <button id="fishb" class="hide"></button>
+    <button id="dchaib" class="hide"></button>
+  </div>
+
+  <div class="ov" id="start">
+    <h2 data-i="title"></h2>
+    <p data-i="sub"></p>
+    <p id="stats"></p>
+    <p data-i="pick"></p>
+    <button class="opt" data-c="deck"><span></span><small data-i="dd"></small></button>
+    <button class="opt" data-c="seat"><span></span><small data-i="sd"></small></button>
+    <button class="opt" data-c="cabin"><span></span><small data-i="cd"></small></button>
+    <p data-i="sample"></p>
+  </div>
+
+  <div class="ov hide" id="end">
+    <h2 id="endT"></h2>
+    <p id="endS"></p>
+    <div id="sum"></div>
+    <p data-i="tip"></p>
+    <button class="p" id="tipb" data-i="tipB"></button>
+    <p id="tipn" class="hide" data-i="tipN"></p>
+    <button id="share" data-i="share"></button>
+    <button id="again" data-i="again"></button>
+  </div>
+</div>
+<script src="js/data.js"></script>
+<script src="js/text.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/render.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

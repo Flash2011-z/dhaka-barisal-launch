@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b1a24">
+<title>Launch Captain</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<div id="game">
+  <canvas id="c" aria-label="3D view of the river and your launch"></canvas>
+  <div id="vignette"></div>
+  <div id="dragKnob" class="hide"><i></i></div>
+
+  <!-- on the river -->
+  <div id="fps" class="hide"></div>
+  <div id="hud" class="hide">
+    <div id="topbar">
+      <div id="place"></div>
+      <div id="clock"></div>
+      <button id="camB" aria-label="Camera view">👁</button>
+      <button id="pauseB" aria-label="Pause">II</button>
+    </div>
+    <div id="race"><div id="raceBar"><b id="rivDot"></b><b id="meDot"></b></div></div>
+    <div id="toast" aria-live="polite"></div>
+    <div id="title" aria-live="polite"><b id="titleMain"></b><small id="titleSub"></small></div>
+    <div id="leftCol">
+      <svg id="roll" viewBox="-60 -60 120 70" aria-hidden="true">
+        <path id="rollArc" d="" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="7"/>
+        <path id="rollAmberL" d="" fill="none" stroke="#f2b705" stroke-width="7"/>
+        <path id="rollAmberR" d="" fill="none" stroke="#f2b705" stroke-width="7"/>
+        <path id="rollRedL" d="" fill="none" stroke="#e0412f" stroke-width="7"/>
+        <path id="rollRedR" d="" fill="none" stroke="#e0412f" stroke-width="7"/>
+        <line id="rollNeedle" x1="0" y1="0" x2="0" y2="-46" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+        <circle r="4" fill="#fff"/>
+      </svg>
+      <div id="rollLbl"></div>
+      <div class="stat"><span id="paxL"></span><em id="paxV"></em></div>
+      <div class="stat"><span id="comfL"></span><i><b id="comfB"></b></i></div>
+      <div class="stat"><span id="hullL"></span><i><b id="hullB"></b></i></div>
+    </div>
+    <div id="speedo"><b id="spd">0</b><small>kn</small><div id="windI"><i id="windA">↑</i><small id="windT"></small></div></div>
+    <div id="thr">
+      <button id="thrUp" aria-label="More throttle">▲</button>
+      <div id="thrSteps"><i data-t="3"></i><i data-t="2"></i><i data-t="1"></i><i data-t="0"></i><i data-t="-1"></i></div>
+      <div id="thrLbl"></div>
+      <button id="thrDn" aria-label="Less throttle">▼</button>
+    </div>
+    <!-- the ship's wheel: drag round it to turn the rudder; tap the hub to centre it -->
+    <div id="wheel" class="hide">
+      <div id="rudder"><i></i></div>
+      <svg id="wheelSvg" viewBox="-92 -92 184 184" aria-label="Steering wheel">
+        <g id="wheelRot">
+          <g class="spk"><line x1="0" y1="0" x2="70.0" y2="0.0"/><line x1="0" y1="0" x2="49.5" y2="49.5"/><line x1="0" y1="0" x2="0.0" y2="70.0"/><line x1="0" y1="0" x2="-49.5" y2="49.5"/><line x1="0" y1="0" x2="-70.0" y2="0.0"/><line x1="0" y1="0" x2="-49.5" y2="-49.5"/><line x1="0" y1="0" x2="-0.0" y2="-70.0"/><line x1="0" y1="0" x2="49.5" y2="-49.5"/></g>
+          <g class="hnd"><circle cx="80.0" cy="0.0" r="8"/><circle cx="56.6" cy="56.6" r="8"/><circle cx="0.0" cy="80.0" r="8"/><circle cx="-56.6" cy="56.6" r="8"/><circle cx="-80.0" cy="0.0" r="8"/><circle cx="-56.6" cy="-56.6" r="8"/><circle cx="-0.0" cy="-80.0" r="8"/><circle cx="56.6" cy="-56.6" r="8"/></g>
+          <circle class="rim" r="62"/>
+          <circle class="rim2" r="55"/>
+          <circle class="hub" r="17"/>
+          <circle class="mark" cx="0" cy="-80" r="9"/>
+        </g>
+      </svg>
+    </div>
+    <div id="steerBtns" class="hide">
+      <button id="stL" aria-label="Steer left">◀</button>
+      <button id="stR" aria-label="Steer right">▶</button>
+    </div>
+    <button id="hornB"></button>
+  </div>
+
+  <!-- boarding at the ghat -->
+  <div id="ghatUI" class="hide">
+    <div class="gRow gHead"><b id="gTitle"></b><span id="gClock"></span></div>
+    <div id="gToast"></div>
+    <label class="gRow"><span id="gFareL"></span><b id="gFareV"></b></label>
+    <input id="gFare" type="range" min="150" max="350" step="10">
+    <div class="gRow sub"><span id="gRival"></span></div>
+    <label class="gRow"><span id="gLimitL"></span><b id="gLimitV"></b></label>
+    <input id="gLimit" type="range" min="0" max="2000" step="10">
+    <div id="load"><div id="loadFill"></div><div id="loadCap"></div></div>
+    <div class="gRow"><span id="gBoarded"></span><b id="gRisk"></b></div>
+    <div class="gRow sub"><span id="gWaiting"></span></div>
+    <button id="departB" class="p"></button>
+  </div>
+
+  <!-- menus -->
+  <div id="menu" class="ov">
+    <div class="card">
+      <h1 id="mTitle"></h1>
+      <p id="mSub" class="mut"></p>
+      <div class="sec" id="mRouteL"></div>
+      <div id="routes"></div>
+      <div class="sec" id="mLaunchL"></div>
+      <div id="picker">
+        <button id="pPrev" aria-label="Previous launch">◀</button>
+        <div id="pInfo"><b id="pName"></b><small id="pCap"></small>
+          <div class="bars"><span id="bSpdL"></span><i><b id="bSpd"></b></i><span id="bTrnL"></span><i><b id="bTrn"></b></i><span id="bStbL"></span><i><b id="bStb"></b></i></div>
+        </div>
+        <button id="pNext" aria-label="Next launch">▶</button>
+      </div>
+      <button id="playB" class="p big"></button>
+      <p id="mBank" class="mut"></p>
+      <div class="sec" id="mSetL"></div>
+      <div id="settings">
+        <button id="sCtrl"></button><button id="sQual"></button><button id="sWx"></button><button id="sAutoQ"></button><button id="sFps"></button><button id="sSnd"></button><button id="sLang"></button>
+      </div>
+      <p id="mHow" class="mut small"></p>
+      <p id="mKeys" class="mut small"></p>
+    </div>
+  </div>
+
+  <div id="results" class="ov hide"><div class="card" id="resCard"></div></div>
+  <div id="sunk" class="ov dark hide"><div class="card" id="sunkCard"></div></div>
+  <div id="pause" class="ov hide"><div class="card"><h2 id="pzT"></h2><button id="pzResume" class="p big"></button><div id="pzSet"><button id="pzAuto"></button><button id="pzFps"></button><button id="pzSnd"></button></div><button id="pzQuit"></button></div></div>
+  <div id="loading" class="ov"><div class="card"><p id="loadT">Loading…</p></div></div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

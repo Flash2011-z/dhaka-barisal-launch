@@ -1,0 +1,264 @@
+// Sound. Everything is synthesised so the game works with no files.
+// To use real recordings, put any of these in public/audio/ (as .mp3, .m4a or .wav) and they replace the
+// synthetic version (the ones shipped and their licences are listed in public/audio/CREDITS.md):
+//   horn.mp3  engine.mp3 (loop)  crowd.mp3 (loop)  water.mp3 (loop)  crash.mp3  rain.mp3 (loop)  thunder.mp3
+// and azan.mp3: the call to prayer heard from the bank at sunset (there is no synthetic version of this one)
+const FILES = ['horn', 'engine', 'crowd', 'water', 'crash', 'rain', 'thunder', 'azan'];
+
+let ctx = null;
+let master = null;
+let muted = false;
+let ready = false;
+const buf = {};
+const loops = {};
+let engOsc = [];
+let engFilter = null;
+let alarmT = 0;
+
+function noiseBuffer(sec = 2) {
+  const b = ctx.createBuffer(1, ctx.sampleRate * sec, ctx.sampleRate);
+  const d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return b;
+}
+
+function loopNoise(type, freq, q = 1) {
+  const s = ctx.createBufferSource();
+  s.buffer = noiseBuffer();
+  s.loop = true;
+  const f = ctx.createBiquadFilter();
+  f.type = type; f.frequency.value = freq; f.Q.value = q;
+  const g = ctx.createGain(); g.gain.value = 0;
+  s.connect(f); f.connect(g); g.connect(master); s.start();
+  return { g, f, s };
+}
+
+function loopFile(name) {
+  const s = ctx.createBufferSource();
+  s.buffer = buf[name]; s.loop = true;
+  const g = ctx.createGain(); g.gain.value = 0;
+  s.connect(g); g.connect(master); s.start();
+  return { g, s, file: true };
+}
+
+async function loadFiles() {
+  await Promise.all(FILES.map(async (n) => {
+    for (const ext of ['mp3', 'm4a', 'wav']) {
+      try {
+        const r = await fetch(`${import.meta.env.BASE_URL}audio/${n}.${ext}`);
+        if (!r.ok || !(r.headers.get('content-type') || '').includes('audio')) continue;
+        buf[n] = await ctx.decodeAudioData(await r.arrayBuffer());
+        return;
+      } catch (e) { /* not this one: try the next, else keep the synthetic sound */ }
+    }
+  }));
+  // swap in recorded loops if they loaded
+  for (const n of ['engine', 'crowd', 'water', 'rain']) {
+    if (buf[n]) { const old = loops[n]; loops[n] = loopFile(n); if (old) old.g.disconnect(); }
+  }
+}
+
+export const Sound = {
+  init() {
+    if (ready) { if (ctx.state === 'suspended') ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { ctx = new AC(); } catch (e) { return; }
+    master = ctx.createGain();
+    master.gain.value = muted ? 0 : 0.6;
+    master.connect(ctx.destination);
+
+    // diesel engine: low saw + square through a low-pass, with a chug
+    const g = ctx.createGain(); g.gain.value = 0;
+    engFilter = ctx.createBiquadFilter(); engFilter.type = 'lowpass'; engFilter.frequency.value = 160;
+    const o1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 42;
+    const o2 = ctx.createOscillator(); o2.type = 'square'; o2.frequency.value = 21;
+    const chug = ctx.createOscillator(); chug.frequency.value = 5.5;
+    const chugG = ctx.createGain(); chugG.gain.value = 0.35;
+    const am = ctx.createGain(); am.gain.value = 0.65;
+    chug.connect(chugG); chugG.connect(am.gain);
+    o1.connect(engFilter); o2.connect(engFilter); engFilter.connect(am); am.connect(g); g.connect(master);
+    o1.start(); o2.start(); chug.start();
+    engOsc = [o1, o2, chug];
+    loops.engine = { g };
+
+    loops.water = loopNoise('lowpass', 420);
+    loops.crowd = loopNoise('bandpass', 900, 0.7);
+    loops.wind = loopNoise('bandpass', 500, 0.4);
+    loops.rain = loopNoise('highpass', 1400, 0.5);
+    ready = true;
+    if (ctx.state === 'suspended') ctx.resume();
+    loadFiles();
+  },
+
+  // levels 0..1; rpm 0..1 changes engine pitch
+  set({ engine = 0, rpm = 0.3, water = 0, crowd = 0, wind = 0, rain = 0 } = {}) {
+    if (!ready) return;
+    const t = ctx.currentTime;
+    loops.engine.g.gain.setTargetAtTime(engine * 0.35, t, 0.3);
+    loops.water.g.gain.setTargetAtTime(water * (loops.water.file ? 0.6 : 0.16), t, 0.4);
+    loops.crowd.g.gain.setTargetAtTime(crowd * (loops.crowd.file ? 0.6 : 0.05), t, 0.4);
+    loops.wind.g.gain.setTargetAtTime(wind * 0.12, t, 0.5);
+    loops.rain.g.gain.setTargetAtTime(rain * (loops.rain.file ? 0.7 : 0.14), t, 0.6);
+    if (!loops.engine.file && engOsc.length) {
+      engOsc[0].frequency.setTargetAtTime(38 + rpm * 30, t, 0.5);
+      engOsc[1].frequency.setTargetAtTime(19 + rpm * 15, t, 0.5);
+      engOsc[2].frequency.setTargetAtTime(4 + rpm * 6, t, 0.5);
+      engFilter.frequency.setTargetAtTime(140 + rpm * 160, t, 0.5);
+    } else if (loops.engine.s) {
+      loops.engine.s.playbackRate.setTargetAtTime(0.8 + rpm * 0.5, t, 0.5);
+    }
+  },
+
+  horn(long = false) {
+    if (!ready || muted) return;
+    const t = ctx.currentTime;
+    const len = long ? 2.2 : 1.1;
+    if (buf.horn) {
+      // a recorded blast: short or long, always dying away rather than cut off
+      const s = ctx.createBufferSource(); s.buffer = buf.horn;
+      const g = ctx.createGain();
+      const L = Math.min(long ? 3.6 : 1.6, buf.horn.duration);
+      g.gain.setValueAtTime(0.75, t);
+      g.gain.setValueAtTime(0.75, t + L - 0.45);
+      g.gain.linearRampToValueAtTime(0.0001, t + L);
+      s.connect(g); g.connect(master); s.start(t); s.stop(t + L + 0.05);
+      return;
+    }
+    // ship horn: two detuned low tones with a slight swell
+    [[98, 0.22], [123.5, 0.18], [196, 0.06]].forEach(([f, v]) => {
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700; lp.Q.value = 2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(v, t + 0.12);
+      g.gain.setValueAtTime(v, t + len - 0.35);
+      g.gain.linearRampToValueAtTime(0, t + len);
+      o.connect(lp); lp.connect(g); g.connect(master);
+      o.start(t); o.stop(t + len + 0.05);
+    });
+  },
+
+  crash(strength = 1) {
+    if (!ready || muted) return;
+    const t = ctx.currentTime;
+    if (buf.crash) {
+      const s = ctx.createBufferSource(); s.buffer = buf.crash;
+      const g = ctx.createGain(); g.gain.value = Math.min(1, 0.4 + strength * 0.4);
+      s.connect(g); g.connect(master); s.start(t); return;
+    }
+    const s = ctx.createBufferSource(); s.buffer = noiseBuffer(1);
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 220;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.min(0.9, 0.3 + strength * 0.4), t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.2);
+    s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + 1.3);
+    // metal clang
+    const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(180, t);
+    o.frequency.exponentialRampToValueAtTime(70, t + 0.6);
+    const og = ctx.createGain(); og.gain.setValueAtTime(0.25 * strength, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    o.connect(og); og.connect(master); o.start(t); o.stop(t + 0.75);
+  },
+
+  // repeating warning beep while the launch rolls too far; call every frame with level 0..1
+  alarm(level, dt) {
+    if (!ready || muted || level <= 0) { alarmT = 0; return; }
+    alarmT -= dt;
+    if (alarmT > 0) return;
+    alarmT = level > 0.8 ? 0.28 : 0.6;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = level > 0.8 ? 880 : 660;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.08, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.17);
+  },
+
+  ding() {
+    if (!ready || muted) return;
+    const t = ctx.currentTime;
+    [880, 1320].forEach((f, i) => {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + i * 0.12);
+      g.gain.exponentialRampToValueAtTime(0.18, t + i * 0.12 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.12 + 0.6);
+      o.connect(g); g.connect(master); o.start(t + i * 0.12); o.stop(t + i * 0.12 + 0.65);
+    });
+  },
+
+  // the engine-room bell: the master rings down an order (n strokes) and the engine room answers
+  // with one softer stroke; a brass bell is a few inharmonic partials with a long ring
+  bell(n = 1) {
+    if (!ready || muted) return;
+    const t0 = ctx.currentTime;
+    const stroke = (t, vol, pitch) => {
+      [[1, 1], [2.76, 0.45], [5.4, 0.2], [8.9, 0.08]].forEach(([m, a]) => {
+        const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = pitch * m;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vol * a, t + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6 / Math.sqrt(m));
+        o.connect(g); g.connect(master); o.start(t); o.stop(t + 1.7);
+      });
+    };
+    for (let i = 0; i < n; i++) stroke(t0 + i * 0.32, 0.16, 1180);
+    stroke(t0 + n * 0.32 + 0.45, 0.07, 980);    // the answer from below
+  },
+
+  // thunder: near (0) is a sharp crack then a roll; far (1) is only a low rumble
+  thunder(far = 0.5) {
+    if (!ready || muted) return;
+    const t = ctx.currentTime;
+    if (buf.thunder) {
+      const s = ctx.createBufferSource(); s.buffer = buf.thunder; s.playbackRate.value = 0.85 + Math.random() * 0.3;
+      const g = ctx.createGain(); g.gain.value = 0.9 - far * 0.5;
+      const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 4000 - far * 3400;
+      s.connect(f); f.connect(g); g.connect(master); s.start(t); return;
+    }
+    const len = 3.5 + far * 1.5;
+    const s = ctx.createBufferSource(); s.buffer = noiseBuffer(len + 0.5);
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 260 - far * 120;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.75 - far * 0.35, t + 0.08 + far * 0.4);
+    // a few swells as the roll echoes off the clouds
+    for (let k = 1; k < 4; k++) g.gain.exponentialRampToValueAtTime((0.5 - far * 0.2) / k + 0.05, t + 0.4 + k * len / 5 + Math.random() * 0.3);
+    g.gain.exponentialRampToValueAtTime(0.001, t + len);
+    s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + len + 0.1);
+    if (far < 0.4) {
+      const c = ctx.createBufferSource(); c.buffer = noiseBuffer(0.5);
+      const cf = ctx.createBiquadFilter(); cf.type = 'bandpass'; cf.frequency.value = 1800; cf.Q.value = 0.6;
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.5, t); cg.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+      c.connect(cf); cf.connect(cg); cg.connect(master); c.start(t); c.stop(t + 0.4);
+    }
+  },
+
+  // the call to prayer drifting over the water from a mosque on the bank (only with a recording)
+  azan() {
+    if (!ready || muted || !buf.azan) return false;
+    const t = ctx.currentTime;
+    const s = ctx.createBufferSource(); s.buffer = buf.azan;
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2600;   // heard from across the river
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.32, t + 2);
+    s.connect(f); f.connect(g); g.connect(master); s.start(t);
+    return true;
+  },
+
+  // ease all ambient sound down (used when the launch sinks)
+  fadeAll(sec = 3) {
+    if (!ready) return;
+    for (const k in loops) loops[k].g.gain.setTargetAtTime(0, ctx.currentTime, sec / 3);
+  },
+
+  // which recordings were found and decoded (for testing)
+  loaded() { return Object.keys(buf); },
+
+  setMuted(m) {
+    muted = !!m;
+    if (ready) master.gain.setTargetAtTime(muted ? 0 : 0.6, ctx.currentTime, 0.05);
+  }
+};

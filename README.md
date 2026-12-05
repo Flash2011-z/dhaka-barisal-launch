@@ -1,0 +1,86 @@
+# Launch Captain (লঞ্চের ক্যাপ্টেন)
+
+A 3D river-launch game for phones and browsers. You captain a multi-deck launch from Sadarghat to Chandpur: set your fare, decide how many passengers to take, race the rival launch, steer around bulkheads and sandbars, and dock without sinking.
+
+See [PLAN.md](PLAN.md) for the full plan and milestones.
+
+## Run it
+
+You need [Node.js](https://nodejs.org) installed. In VS Code's terminal, inside this folder:
+
+```
+npm install      (first time only)
+npm run dev
+```
+
+It prints two addresses:
+
+- `Local: http://localhost:5173/`: open this on your computer.
+- `Network: http://192.168.x.x:5173/`: open this on **your phone** (it must be on the same Wi-Fi) to test with touch.
+
+To stop it, press `Ctrl + C` in the terminal.
+
+## How to play
+
+- **At the ghat:** the fare slider sets your ticket price. A cheaper fare wins more passengers than the rival. The second slider sets how many you let on board. Past the licensed number, the launch sits lower and becomes unstable. Then tap **Raise the gangway and depart**. The launch is parked nose-first, so you back her out yourself: press ▼ (astern), reverse until she is clear of the launches beside her, swing the bow downstream, then ▲ ahead. Watch for boats passing behind you. Waiting longer brings more passengers but makes you late.
+- **On the river:** turn the ship's wheel (bottom left) by dragging round it; a little less than half a turn is hard over. Let go and it springs back to straight. (Settings also offers drag-to-steer or ◀ ▶ buttons.) ▲ ▼ change the throttle. **Horn** makes boats ahead move aside, and you must use it when a bulkhead comes down your lane.
+- **The roll gauge** (top left) is the key danger. Hard turns, waves and the rival's wash roll the launch. A heavy launch rolls further. In the red zone she capsizes.
+- **Docking:** slow down and bring the launch into the yellow rectangle beside the Chandpur pontoon, pointing the same way as the pontoon.
+- **Camera:** drag anywhere on the screen to look all round the launch (360°), pinch to zoom, double-tap to put the camera back. The 👁 button (or C) switches between five views: Chase, High, Bridge (from the wheelhouse), Left wing and Right wing (standing on the bridge wings, as the driver does when docking).
+- **Current and wind:** the river carries the launch downstream (gently on the Buriganga, strongly on the Meghna; calm in the shelter of Chandpur ghat), and the wind pushes her high sides sideways, most when she is slow. The small arrow under the speed shows where the wind is blowing, relative to the bow (up = ahead).
+- **Engine bells:** each throttle change rings the order down to the engine room (stop or slow 1, half 2, full 3, astern 4), and the engine room rings back.
+- **Tying up:** at Chandpur the crew throw ropes from the bow and stern to the pontoon and haul her in.
+- **Smoothness:** on a slow phone the game lowers its resolution by itself, and if that is not enough it turns off shadows and then the glow. Settings → **Show FPS** puts a frame counter at the bottom of the screen.
+- **Weather (Settings):** *Changing* gives a kalbaishakhi storm on some runs, *Clear* never, *Storm* always. When the black clouds come, slow down and keep the bow into the waves: at full speed she rolls hard and the passengers suffer.
+- Keyboard: ← → (or A D) turn the wheel (it returns to straight when you let go), ↑ ↓ throttle, Space horn, Enter depart, C camera, P pause.
+
+## The route
+
+Sadarghat → Postogola Bridge → Fatullah → Pagla → Dhaleshwari → Muktarpur Bridge (Munshiganj) → Meghna → Gazaria → Shatnol → Eklaspur → Chandpur.
+
+On the way you pass Ahsan Manzil, Lalkuthi, the Keraniganj dockyards, Idrakpur Fort, Boro Station Molehead and Ilish Chattar. Babubazar Bridge is behind you at the start. The river is shortened for the game (7.2 km, about 9 to 10 minutes at full speed), so distances are not to scale. Places, bridges and landmarks are listed in `src/data/routes.js`.
+
+## Graphics settings
+
+The menu has three graphics levels:
+
+- **Low:** no shadows or effects. Use it on older phones.
+- **Medium:** shadows and glowing lights. Phones start here.
+- **High:** adds reflections in the water. Computers start here.
+
+If the game stutters, go one level down. Low and Medium also see less far into the distance, which saves work on phones.
+
+## Where things live
+
+| Folder / file | What it holds |
+|---|---|
+| `src/data/launches.js` | The launches: names, colours, size, capacity, speed, turning, stability. M Khan-7 and Adventure-9 are copied from photos (`style`: openings, stripes, lattice, curtains, lettering, pillars, signs, logo). The player's and the rival's launch are built in full 3D (`buildDecks3D` in `src/ships/launchBuilder.js`: walls with real openings, walkways, railings, cabins, balconies, passengers); launches moored at the ghats use the lighter painted version |
+| `src/data/routes.js` | The route leg: length, river shape, sandbars, traffic, fares, timetable |
+| `src/data/text.js` | Every word in English and Bangla |
+| `src/ships/launchBuilder.js` | Builds a 3D launch from code (hull, decks, cabins, lights, flag) |
+| `src/ships/physics.js` | How the launch moves and rolls; overloading weakens stability here |
+| `src/ships/undock.js` | Backs the rival launch out of its nose-first berth at departure |
+| `src/ships/smallcraft.js` | Country boats, engine boats and sand bulkheads (smooth lofted hulls, painted bands) |
+| `src/world/smoke.js` | Exhaust smoke from the launches, and brick-kiln chimney smoke on the banks |
+| `src/world/weather.js` | Rain, and the kalbaishakhi storm's place on the route (smog, mist and the sky's colours are in `sky.js`) |
+| `src/world/ropes.js` | The mooring ropes thrown to the pontoon at Chandpur |
+| `src/world/hullFoam.js` | White water along both sides of the hull, the bow cushion, the stern wash, and bow spray |
+| `src/core/input.js` | The ship's wheel, steering, throttle keys, and the camera drag and pinch |
+| `src/world/vehicles.js` | Buses, painted trucks, CNG auto-rickshaws and cars on the bridges |
+| `src/ships/traffic.js` | Bulkheads, country boats, trawlers, and the rival launch's driver |
+| `src/world/` | River, banks and towns, water, sky and day-to-night, ghats, bridges (`bridge.js`), landmarks and village landings (`landmarks.js`), code-drawn textures (`textures.js`) |
+| `src/game/game.js` | The rules: boarding, the voyage, collisions, docking, scoring, sinking |
+| `src/ui/hud.js` | On-screen gauges, menus and result screens |
+| `src/core/audio.js` | Sound. Real recordings in `public/audio/` (mp3, m4a or wav) replace the synthetic ones; the file names are listed at the top of the file |
+| `public/audio/` | The recordings in use: thunder, rain and the azan (the horn is the game's own), from Wikimedia Commons (sources and licences in `CREDITS.md`) |
+| `tools/` | Developer tools: screenshots (`shot.mjs`), preparing recordings (`audioprep.mjs`), measuring what is drawn (`perfprobe.js`) |
+| `legacy/` | The earlier 2D passenger game, kept for the Living Launch mode later |
+| `tools/shot.mjs` | A developer tool that takes screenshots of the game for checking |
+
+## Build for hosting
+
+```
+npm run build
+```
+
+This makes a `dist/` folder that you can upload to Netlify Drop, GitHub Pages or itch.io (zip the contents of `dist`).
