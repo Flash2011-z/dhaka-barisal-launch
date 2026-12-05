@@ -262,6 +262,55 @@ export const Sound = {
     });
   },
 
+  // the launch's loudspeaker: a three-note chime from the horn speaker, then a man's voice through it,
+  // tinny and crackling (the words are shown on screen; the voice is only its sound)
+  pa(sec = 3.2) {
+    if (!ready || muted) return;
+    const t0 = ctx.currentTime + 0.02;
+    const out = ctx.createGain(); out.gain.value = 0.55;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1500; bp.Q.value = 0.9;
+    const sh = ctx.createWaveShaper();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(x * 3.5); }
+    sh.curve = curve;
+    out.connect(sh); sh.connect(bp); bp.connect(master);
+    [[784, 0], [659, 0.32], [523, 0.64]].forEach(([f, d]) => {
+      const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0 + d);
+      g.gain.exponentialRampToValueAtTime(0.25, t0 + d + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + d + 0.55);
+      o.connect(g); g.connect(out); o.start(t0 + d); o.stop(t0 + d + 0.6);
+    });
+    // the voice: a buzzy source with a wandering pitch, chopped into syllables, through two formants
+    const t1 = t0 + 1.1, end = t1 + sec;
+    const v = ctx.createOscillator(); v.type = 'sawtooth';
+    const env = ctx.createGain(); env.gain.value = 0;
+    const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.Q.value = 4;
+    const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.Q.value = 6;
+    v.connect(f1); v.connect(f2); f1.connect(env); f2.connect(env); env.connect(out);
+    let t = t1;
+    v.frequency.setValueAtTime(135, t);
+    while (t < end) {
+      const syl = 0.11 + Math.random() * 0.14;
+      const pause = Math.random() < 0.12 ? 0.25 + Math.random() * 0.2 : 0.03;
+      v.frequency.linearRampToValueAtTime(115 + Math.random() * 55, t + syl);
+      f1.frequency.setValueAtTime(400 + Math.random() * 500, t);
+      f2.frequency.setValueAtTime(1100 + Math.random() * 1300, t);
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(0.9 + Math.random() * 0.5, t + syl * 0.3);
+      env.gain.linearRampToValueAtTime(0.0001, t + syl);
+      t += syl + pause;
+    }
+    v.start(t1); v.stop(t + 0.1);
+    // the crackle of the old amplifier
+    const n = ctx.createBufferSource(); n.buffer = noiseBuffer(1);
+    n.loop = true;
+    const ng = ctx.createGain(); ng.gain.setValueAtTime(0.0001, t0); ng.gain.linearRampToValueAtTime(0.05, t0 + 0.1);
+    ng.gain.setValueAtTime(0.05, t); ng.gain.linearRampToValueAtTime(0.0001, t + 0.3);
+    n.connect(ng); ng.connect(bp); n.start(t0); n.stop(t + 0.4);
+  },
+
   // the engine-room bell: the master rings down an order (n strokes) and the engine room answers
   // with one softer stroke; a brass bell is a few inharmonic partials with a long ring
   bell(n = 1) {

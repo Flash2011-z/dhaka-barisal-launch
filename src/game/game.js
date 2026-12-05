@@ -20,6 +20,7 @@ import { planWeather, weatherAt, weatherNotes, planAzan, monthOf, dayOfMonth } f
 import { AzanCalls } from '../world/azan.js';
 import { Ropes } from '../world/ropes.js';
 import { buildGhat } from '../world/ghat.js';
+import { GhatLife } from '../world/life.js';
 import { buildLaunch, setRouteBoard } from '../ships/launchBuilder.js';
 import { Boat } from '../ships/physics.js';
 import { Traffic, RivalAI } from '../ships/traffic.js';
@@ -165,6 +166,13 @@ export class Game {
       return { g, s, side: st.side, def: G, slots: (st.next?.origin?.slots || []).slice(0, this.quality === 'low' ? 3 : 6) };
     });
     for (const gh of [this.fromGhat, this.toGhat, ...this.stopGhats.map((x) => x.g)]) gh.traverse((o) => { if (o.isMesh) { o.castShadow = this.high; o.receiveShadow = this.high; } });
+    // the people who move about each ghat (life.js): added after the shadows are set, as they cast none
+    const low = this.quality === 'low';
+    for (const gh of [this.fromGhat, this.toGhat, ...this.stopGhats.map((x) => x.g)]) {
+      gh.userData.life = new GhatLife(gh, { low });
+      gh.userData.life.mv.group.traverse((o) => { o.castShadow = false; o.receiveShadow = this.high; });
+    }
+    this.stopGhats.forEach((x) => { x.life = x.g.userData.life; });
     // keep trees and houses off the ghats, the landmarks and the bridge approaches
     const L = river.L;
     const avoid = [
@@ -323,7 +331,7 @@ export class Game {
   launchMesh(spec, key) {
     const k = key + spec.id;
     if (!this.meshCache[k]) {
-      const m = buildLaunch(spec, { shadows: this.quality !== 'low', load: 0.3, searchlight: key === 'p' || key === 'r', detail: true });
+      const m = buildLaunch(spec, { shadows: this.quality !== 'low', load: 0.3, searchlight: key === 'p' || key === 'r', detail: true, life: key === 'p', low: this.quality === 'low' });
       // white water round the hull (it yaws with the launch but does not roll)
       m.userData.foam = buildHullFoam(spec.len, spec.beam);
       m.add(m.userData.foam);
@@ -413,6 +421,8 @@ export class Game {
     this.marker.visible = false;
     this.wake.items.length = 0; this.smoke.items.length = 0; this.spray.items.length = 0;
     this.ropes.clear();
+    for (const g of this.ghats) g.g.userData.life?.reset();
+    for (const st of this.stopGhats) st.said = false;
     this.syncMeshes(0);
   }
 
@@ -474,6 +484,10 @@ export class Game {
     R.undockStage = 1;
     R.berthX = p.x; R.berthS = p.s;
     Sound.horn(true);
+    // the people on the pontoon wave you off, and a launch or two lying alongside answers your horn
+    this.fromGhat.userData.life?.wave(25);
+    this.ghatHorns(this.moored, p.s);
+    R.paT = 22;
     if (R.lf > 1.25 && Math.random() < 0.45) {
       R.fines += 25000;
       this.hud.toast(t('inspector', { m: '৳25,000' }), 'warn', 5, 3);
@@ -716,6 +730,7 @@ export class Game {
     this.updateRivalDeparture();
     this.stepRival(dt);
     this.traffic.update(dt, this.clockT, this.player, 0.2);
+    this.boardingStreams(dt);
 
     this.hud.ghat({
       title: leg.text.ghat, mins: R.mins, sched: R.sched, fare: R.fare, rivalFare: R.rivalFare, rivalName: launchName(this.rival.spec), rivalLeft: R.rivalLeft,
@@ -728,6 +743,72 @@ export class Game {
 
   // the wind: the season's breeze with slow gusts, hushed before a squall, and the squall or shower's own
   // wind on top. R.storm (0..1) is the squall's strength, for the waves and the launch's slamming.
+  // passengers walking over the gangway and along the pontoon to your bow and to the rival's, one figure
+  // for every few who board, now and then a porter with a trunk on his head
+  boardingStreams(dt) {
+    const R = this.R, life = this.fromGhat.userData.life;
+    if (!life) return;
+    const B = this.boardingS || (this.boardingS = { p: R.boarded, r: R.rboarded, ap: 0, ar: 0, tp: 0, tr: 0 });
+    if (B.run !== R) Object.assign(B, { run: R, p: R.boarded, r: R.rboarded, ap: 0, ar: 0 });
+    B.ap += R.boarded - B.p; B.ar += R.rboarded - B.r;
+    B.p = R.boarded; B.r = R.rboarded;
+    B.tp -= dt; B.tr -= dt;
+    const per = this.quality === 'low' ? 5 : 3;
+    const lz = (s) => -(s - this.fromS);
+    if (B.ap >= per && B.tp <= 0) { B.ap -= per; B.tp = 0.45; life.board(lz(40), { porter: Math.random() < 0.15, deckY: 2.2 }); }
+    if (!R.rivalLeft && B.ar >= per && B.tr <= 0) { B.ar -= per; B.tr = 0.45; life.board(lz(150), { porter: Math.random() < 0.15, deckY: 2.2 }); }
+    B.ap = Math.min(B.ap, per * 4); B.ar = Math.min(B.ar, per * 4);
+  }
+
+  // one or two of the launches lying at a ghat sound their horns, a moment apart
+  ghatHorns(list, s) {
+    const near = (list || []).filter((m) => m && Math.abs(-m.position.z - s) < 260).sort(() => Math.random() - 0.5).slice(0, 2);
+    // no launch lying close: one somewhere along the ghat answers instead
+    if (!near.length) { setTimeout(() => Sound.otherHorn(0.45, (Math.random() - 0.5), false, true), 2200); return; }
+    near.forEach((m, i) => setTimeout(() => {
+      if (this.state !== 'voyage' && this.state !== 'results') return;
+      const cam = this.camera, right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+      const dx = m.position.x - cam.position.x, dz = m.position.z - cam.position.z, d = Math.hypot(dx, dz) || 1;
+      Sound.otherHorn(clamp(d / 600, 0.05, 0.8), (dx * right.x + dz * right.z) / d, false, i === 0);
+    }, 1800 + i * 1500 + Math.random() * 900));
+  }
+
+  // the supervisor's announcements over the launch's loudspeaker
+  // (it waits while a more urgent message is on screen, so it is not lost under it)
+  announce(key, vars, pri = 1) {
+    if (this.hud.toastT > 0 && pri < this.hud.toastPri) return false;
+    Sound.pa();
+    this.hud.toast(t(key, vars), '', 6.5, pri);
+    return true;
+  }
+
+  placeName(g) {
+    if (getLang() === 'bn') return g.bn;
+    return g.en.toLowerCase().replace(/(^|[\s,(])\S/g, (c) => c.toUpperCase());
+  }
+
+  updateAnnouncements(dt) {
+    const R = this.R, p = this.player;
+    if (this.undock || R.docked) return;
+    const to = this.placeName(this.leg.dest);
+    R.paCD = Math.max(0, (R.paCD || 0) - dt);
+    // once she is under way: where she is bound, mind your bags and your children
+    if (R.paT > 0 && (R.paT -= dt) <= 0 && !this.announce('pa_depart', { to })) R.paT = 1;
+    // a seller comes round with tea a little later
+    if (!R.teaSaid && R.departMin !== undefined && R.mins - R.departMin > 25) { R.teaSaid = true; this.hud.toast(t('pa_tea'), '', 4, 0); }
+    if (!R.paNight && this.sky.night > 0.6 && R.mins - (R.departMin ?? R.mins) > 15 && R.paCD <= 0 && this.announce('pa_night')) { R.paNight = true; R.paCD = 20; }
+    // passing a ghat where this launch does not stop
+    for (const st of this.stopGhats) {
+      if (st.said || st.s - p.s > 700 || st.s - p.s < 0 || R.paCD > 0) continue;
+      if (this.announce('pa_pass', { name: this.placeName(st.def) })) { st.said = true; R.paCD = 20; }
+    }
+    // coming in: get your things together
+    if (!R.paArrive && this.dockBerth.s - p.s < 1600 && this.announce('pa_arrive', { to }, 2)) { R.paArrive = true; R.paCD = 15; }
+    // rolling hard with a crowd on board
+    if (R.lf > 0.9 && Math.abs(p.roll) / p.capsizeAngle() > 0.5 && R.paCD <= 0 && !(R.paRollCD > 0) && this.announce('pa_roll', null, 3)) { R.paRollCD = 45; R.paCD = 8; }
+    R.paRollCD = Math.max(0, (R.paRollCD || 0) - dt);
+  }
+
   updateWind() {
     const R = this.R, w = R.wx;
     const gust = 1 + 0.25 * Math.sin(this.clockT * 0.31) + 0.15 * Math.sin(this.clockT * 1.07);
@@ -936,6 +1017,7 @@ export class Game {
       R.undockStage = 3;
       this.hud.toast(t('v_go'), 'good', 4, 2);
     }
+    this.updateAnnouncements(dt);
     this.stepRival(dt);
     if (this.ai.docked && !R.rivalDocked) {
       R.rivalDocked = true;
@@ -1313,6 +1395,12 @@ export class Game {
     Sound.horn(true);
     Sound.ding();
     Sound.set({ engine: 0.1, rpm: 0, water: 0.3, crowd: 0.8 });
+    // porters race aboard for the luggage, passengers stream off up the gangways, the pontoon waves,
+    // and a launch lying nearby sounds her horn
+    this.toGhat.userData.life?.arrive(-(this.dockBerth.s - this.toS), {
+      porters: this.quality === 'low' ? 5 : 9, people: clamp(Math.round(R.boarded / 25), 8, this.quality === 'low' ? 22 : 36), deckY: 2.35 + 0.2 - 0.6 * R.lf
+    });
+    this.ghatHorns(this.mooredSrc, this.dockBerth.s);
     Sound.near({});
 
     const beatRival = !R.rivalFirst;
@@ -1629,6 +1717,19 @@ export class Game {
     this.smoke.update(dt, (R.windX || 0) * 0.5, (R.windZ || 0) * 0.5, n);
     this.spray.update(dt, n);
     this.ropes.update(dt);
+    // the people at the ghats: only the ones near enough to see move (and are drawn)
+    for (const gh of this.ghats) {
+      const life = gh.g.userData.life;
+      if (!life) continue;
+      const near = Math.hypot(gh.g.position.x - cam.position.x, gh.g.position.z - cam.position.z) < 650 + gh.len / 2;
+      life.mv.group.visible = near;
+      if (near) life.update(dt);
+    }
+    // the crowd on the pontoon waves as you come in, and as you sail past a ghat
+    if (this.state === 'voyage') {
+      if (this.dockBerth.s - p.s < 450) this.toGhat.userData.life?.wave(1.5);
+      for (const st of this.stopGhats) if (Math.abs(st.s - p.s) < 220) st.life?.wave(1.5);
+    }
     // scenery level of detail, a few times a second
     this.lodT = (this.lodT || 0) - dt;
     if (this.lodT <= 0) { this.lodT = 0.25; river.updateLOD(cam.position.x, cam.position.z); }
