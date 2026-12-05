@@ -72,7 +72,16 @@ function rippleTexture() {
 export function buildWater(quality, anisotropy = 1) {
   const high = quality !== 'low';
   const seg = high ? 160 : 80;
-  const geo = new THREE.PlaneGeometry(3600, 3600, seg, seg);
+  // The surface reaches out to the horizon: the grid is fine near the camera and stretches out in its
+  // outer part to 9 km, so the river never ends in a straight edge with bright sky showing beyond it
+  // (the far water fades into the haze instead)
+  const geo = new THREE.PlaneGeometry(2, 2, seg, seg);
+  {
+    const pa = geo.attributes.position;
+    const f = (u) => { const a = Math.abs(u); return Math.sign(u) * (a * 1800 + 7200 * Math.pow(Math.max(0, (a - 0.55) / 0.45), 3)); };
+    for (let i = 0; i < pa.count; i++) pa.setXY(i, f(pa.getX(i)), f(pa.getY(i)));
+    geo.computeBoundingSphere();
+  }
   geo.rotateX(-Math.PI / 2);
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, THREE.UniformsLib.lights, {
     uTime: { value: 0 },
@@ -311,7 +320,7 @@ export function buildWater(quality, anisotropy = 1) {
         vec3 sky = skyG;
         if (uReflOn > 0.5) {
           vec4 rc = vRefl;
-          rc.xy += g * rc.w * 0.2;
+          rc.xy += g * rc.w * 0.03;
           // fade to the sky gradient near the edges of the reflection image, so no hard border shows
           vec2 ruv = rc.xy / rc.w;
           float edge = smoothstep(0.0, 0.08, ruv.x) * smoothstep(1.0, 0.92, ruv.x) * smoothstep(0.0, 0.08, ruv.y) * smoothstep(1.0, 0.92, ruv.y);
@@ -319,7 +328,14 @@ export function buildWater(quality, anisotropy = 1) {
           // the glow pass smears over the whole picture
           // (and the mirror's sky is the raw, very bright sky dome: keep it to the brightness of the sky
           // the water is lit by, so banks and boats are mirrored but the sky does not turn the river white)
-          vec3 mir = min(texture2DProj(uRefl, rc).rgb, skyG * 1.3);
+          // Far off, the ripples smear a reflection into soft vertical streaks: the far bank shows as a
+          // darker band along the shore, not as the separate blocky shapes of single trees
+          float sm = smoothstep(150.0, 1400.0, dist) * 0.02 * rc.w;
+          vec3 mir = (texture2DProj(uRefl, rc + vec4(0.0, -1.5 * sm, 0.0, 0.0)).rgb + texture2DProj(uRefl, rc + vec4(0.3 * sm, -0.5 * sm, 0.0, 0.0)).rgb
+                    + texture2DProj(uRefl, rc + vec4(-0.3 * sm, 0.5 * sm, 0.0, 0.0)).rgb + texture2DProj(uRefl, rc + vec4(0.0, 1.5 * sm, 0.0, 0.0)).rgb) * 0.25;
+          mir = min(mir, skyG * 1.3);
+          // and with distance it blends into the haze along with everything else
+          mir = mix(mir, skyG, smoothstep(600.0, 2400.0, dist) * 0.6);
           // the mirror image is smooth: keep the ripples' play of light from the gradient on top of it
           float var = clamp(dot(skyG, vec3(0.333)) / max(dot(uSkyCol, vec3(0.333)), 0.05), 0.7, 1.25);
           sky = mix(skyG, mir * var, edge);

@@ -16,6 +16,13 @@ export class SkySystem {
     this.high = high;
     this.sky = new Sky();
     this.sky.scale.setScalar(5000);
+    // The sky model is calibrated for a brighter exposure than the river scene uses for its sunlit
+    // banks and water, so it came out a flat white everywhere: scale it down (uSkyGain) so the blue overhead
+    // and the soft haze toward the horizon come through, and lift its colour a little.
+    this.sky.material.uniforms.uSkyGain = { value: 0.3 };
+    this.sky.material.fragmentShader = this.sky.material.fragmentShader
+      .replace('void main() {', 'uniform float uSkyGain;\nvoid main() {')
+      .replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( texColor * uSkyGain, 1.0 );');
     const u = this.sky.material.uniforms;
     u.turbidity.value = 4.2;      // a little hazy, as over the delta, but still blue overhead
     u.rayleigh.value = 2.2;

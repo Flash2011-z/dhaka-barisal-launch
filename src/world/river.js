@@ -200,7 +200,9 @@ export class River {
       for (let k = 0; k < ix.length; k += 3) { const t = ix[k + 1]; ix[k + 1] = ix[k + 2]; ix[k + 2] = t; }
       g.computeVertexNormals();
     }
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, map: groundTex(), roughness: 1 }));
+    // both faces: the water's mirror camera looks up at the banks from below the water, and with only the top
+    // face drawn the land vanished there, leaving the trees' reflections hanging as dark scraps on the water
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, map: groundTex(), roughness: 1, side: THREE.DoubleSide }));
     m.receiveShadow = true;
     return m;
   }
@@ -252,7 +254,7 @@ export class River {
   // unbroken dark tree line you see from a launch, at very little cost.
   buildHorizon(group, quality) {
     const rows = quality === 'low' ? [460] : quality === 'medium' ? [380, 720] : [360, 640, 1000];
-    const treeMat = new THREE.MeshLambertMaterial({ map: treeLineTex(), alphaTest: 0.5, side: THREE.DoubleSide });
+    const treeMat = solidFar(new THREE.MeshLambertMaterial({ map: treeLineTex(), alphaTest: 0.5, side: THREE.DoubleSide }), 700);
     const cl = cityLineTex();
     const cityMat = new THREE.MeshLambertMaterial({ map: cl.map, emissiveMap: cl.emissive, emissive: '#ffffff', emissiveIntensity: 0, alphaTest: 0.5, side: THREE.DoubleSide });
     this.skylineMat = cityMat;
@@ -434,7 +436,7 @@ export class River {
     }
     const palmCrownGeo = mergeGeometries(fronds);
     palmCrownGeo.computeVertexNormals();
-    const frondMat = new THREE.MeshStandardMaterial({ map: frondTex(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9 });
+    const frondMat = solidFar(new THREE.MeshStandardMaterial({ map: frondTex(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9 }), 90);
 
     // broadleaf tree: lumpy canopy of a few blobs, darker underneath
     const blobs = [];
@@ -493,12 +495,12 @@ export class River {
     // ragged edges (alpha test, both faces) only on High: on a phone's GPU cutting holes in every crown is
     // costly, so Medium paints the same leaves onto solid crowns
     const ragged = quality === 'high' ? { alphaTest: 0.5, side: THREE.DoubleSide } : {};
-    const canopy = mk(canopyGeo, new THREE.MeshStandardMaterial(fol
+    const canopy = mk(canopyGeo, solidFar(new THREE.MeshStandardMaterial(fol
       ? { vertexColors: true, roughness: 1, map: fol, ...ragged }
-      : { vertexColors: true, roughness: 1 }), Math.floor(2600 * N), true);
-    const bamboo = mk(bambooGeo, new THREE.MeshStandardMaterial(fol
+      : { vertexColors: true, roughness: 1 })), Math.floor(2600 * N), true);
+    const bamboo = mk(bambooGeo, solidFar(new THREE.MeshStandardMaterial(fol
       ? { color: '#ffffff', roughness: 1, map: fol, ...ragged }
-      : { color: '#ffffff', roughness: 1, flatShading: true }), Math.floor(700 * N), true);
+      : { color: '#ffffff', roughness: 1, flatShading: true })), Math.floor(700 * N), true);
     const walls = mk(wallGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1 }), Math.floor(1900 * N), true);
     const roofs = mk(roofGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55, metalness: 0.35 }), Math.floor(650 * N), true);
     const fields = mk(fieldGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', map: groundTex(), roughness: 1 }), Math.floor(260 * N));
@@ -802,6 +804,16 @@ export class River {
       group.add(mq);
     }
   }
+}
+
+// Leaves cut out with alpha test thin out to scattered pixels far away, as the texture's small mip levels
+// average the leaves and the gaps together: thicken the alpha with distance so far crowns stay solid.
+function solidFar(mat, k = 120) {
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>',
+      `diffuseColor.a = min(1.0, diffuseColor.a * (1.0 + (1.0 / gl_FragCoord.w) / ${k.toFixed(1)}));\n#include <alphatest_fragment>`);
+  };
+  return mat;
 }
 
 // ground height this far from the water's edge (matches the bank profile)

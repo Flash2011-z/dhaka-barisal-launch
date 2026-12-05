@@ -130,7 +130,9 @@ export class Game {
     this.sky.stars.scale.setScalar(k);
     this.sky.nightDome.scale.setScalar(3000 * k);
     this.sky.moon.scale.setScalar(k);
-    this.camera.far = this.viewFar + 400;
+    // the water reaches the horizon (see buildWater), so the far plane does too; scenery further than viewFar
+    // is still left out by the haze and the scenery's own distance limits
+    this.camera.far = this.viewFar * 2;
     this.camera.updateProjectionMatrix();
     this.water = buildWater(this.quality, Math.min(this.quality === 'low' ? 2 : 8, this.renderer.capabilities.getMaxAnisotropy()));
     scene.add(this.water);
