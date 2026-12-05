@@ -197,6 +197,9 @@ export class SkySystem {
       u.uSunDir.value.copy(this.sunDir);
       u.uSunCol.value.copy(this.sun.color).multiplyScalar((1 - n) * (1 - st * 0.9));
       u.uSkyCol.value.copy(fog).lerp(new THREE.Color('#a8c4d4'), (1 - n) * (1 - golden) * 0.5);
+      // the sky overhead, for the water to mirror: a hazy blue by day, a warm grey at dusk, dark at night,
+      // leaden under storm clouds
+      u.uZenith.value.set('#6f92b6').lerp(new THREE.Color('#8c8aa0'), golden).lerp(new THREE.Color('#0d1626'), n).lerp(new THREE.Color('#3c444c'), st * (1 - n));
       u.uNight.value = n;
       u.uMoonDir.value.copy(moonDir);
     }

@@ -1497,6 +1497,12 @@ export class Game {
       const cs = clamp(-cam.position.z, 0, river.L), d = river.dir(cs);
       u.uFlow.value.set(Math.sin(d), -Math.cos(d));
       u.uDrift.value += dt * river.current(cs, river.center(cs)) * 1.6;
+      // the two launches, for their wakes drawn as waves on the water
+      [p, this.rival].forEach((b, i) => {
+        if (!b) return;
+        u.uShip.value[i].set(b.x, -b.s, b.heading, Math.max(0, b.v));
+        u.uShipB.value[i].set(b.beam / 2, b.len, 0, 0);
+      });
       if (river.floatU) { river.floatU.uT.value = u.uTime.value; river.floatU.uFlow.value.copy(u.uFlow.value); }
       river.updateShore(u.uTime.value, n);
     }
@@ -1543,7 +1549,9 @@ export class Game {
     }
     if (n > 0.05) launchLights(this.water, [this.pMesh, this.rMesh, ...this.moored], cam.position);
     if (this.bloom) {
-      this.bloom.threshold = THREE.MathUtils.lerp(4, 0.85, n);
+      // by day only the sun itself glows (a lower threshold lets the whole bright sky bleed a milky veil over
+      // the picture); at night the lamps and LED strips do
+      this.bloom.threshold = THREE.MathUtils.lerp(14, 0.85, Math.min(1, n * 1.6));
       this.bloom.strength = THREE.MathUtils.lerp(0.06, 0.85, n);
     }
     // hide the Sadarghat launches once far away

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rng } from '../core/rng.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { groundTex, frondTex, hyacinthTex, treeLineTex, cityLineTex, shoreFoamTex } from './textures.js';
+import { groundTex, frondTex, hyacinthTex, treeLineTex, cityLineTex, shoreFoamTex, foliageTex } from './textures.js';
 import { buildTowns } from './city.js';
 import { mergeStatic } from './merge.js';
 import { Plumes } from './smoke.js';
@@ -459,25 +459,46 @@ export class River {
       canopyGeo.computeVertexNormals();
     }
     const trunkGeo = new THREE.CylinderGeometry(0.16, 0.26, 1, 5); trunkGeo.translate(0, 0.5, 0);
-    // bamboo clump: several leaning culms with feathery tops
+    // bamboo clump (bansh jhar): a fan of thin culms splaying out from the base, each topped by a
+    // drooping plume of leaves, so the clump reads as a tall, feathery, arching mass, not a cone
     const culms = [];
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2, lean = 0.12 + (i % 3) * 0.05;
-      const c = new THREE.ConeGeometry(0.22, 1, 5); c.translate(0, 0.5, 0);
-      c.rotateZ(lean); c.rotateY(a);
-      culms.push(c);
+    {
+      const br2 = rng(91);
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + br2() * 0.5, lean = 0.18 + br2() * 0.22;
+        const c = new THREE.CylinderGeometry(0.012, 0.03, 1, 4); c.translate(0, 0.5, 0);
+        c.rotateZ(lean); c.rotateY(a);
+        culms.push(c.toNonIndexed());
+        // the leafy plume along the upper part of the culm, bending outward
+        const f = new THREE.IcosahedronGeometry(0.2, 1).toNonIndexed();
+        f.scale(1.3, 1.5, 1.3);
+        f.translate(Math.sin(lean) * 0.85, 0.74 + br2() * 0.1, 0);
+        f.rotateY(a);
+        culms.push(f);
+      }
     }
     const bambooGeo = mergeGeometries(culms);
+    bambooGeo.computeVertexNormals();
     // house: walls + roof in one instanced pair
     const wallGeo = new THREE.BoxGeometry(1, 1, 1); wallGeo.translate(0, 0.5, 0);
     const roofGeo = new THREE.CylinderGeometry(0.75, 0.75, 1, 3); roofGeo.rotateY(Math.PI / 2); roofGeo.rotateZ(Math.PI / 2); roofGeo.translate(0, 0.35, 0);
     const fieldGeo = new THREE.BoxGeometry(1, 0.15, 1);
 
+    // leafy crowns with ragged edges (not on Low: drawing both faces with holes costs more on old phones)
+    const fol = low ? null : foliageTex().clone();
+    if (fol) { fol.needsUpdate = true; fol.repeat.set(3, 2); }
     const palmTrunk = mk(palmTrunkGeo, new THREE.MeshStandardMaterial({ color: '#7a6a55', roughness: 1 }), Math.floor(1100 * N), true);
     const palmCrown = mk(palmCrownGeo, frondMat, Math.floor(1100 * N), true);
-    const trunks = mk(trunkGeo, new THREE.MeshStandardMaterial({ color: '#4f4234', roughness: 1 }), Math.floor(1500 * N), true);
-    const canopy = mk(canopyGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), Math.floor(1500 * N), true);
-    const bamboo = mk(bambooGeo, new THREE.MeshStandardMaterial({ color: '#86a84e', roughness: 1, flatShading: true }), Math.floor(380 * N), true);
+    const trunks = mk(trunkGeo, new THREE.MeshStandardMaterial({ color: '#4f4234', roughness: 1 }), Math.floor(2600 * N), true);
+    // ragged edges (alpha test, both faces) only on High: on a phone's GPU cutting holes in every crown is
+    // costly, so Medium paints the same leaves onto solid crowns
+    const ragged = quality === 'high' ? { alphaTest: 0.5, side: THREE.DoubleSide } : {};
+    const canopy = mk(canopyGeo, new THREE.MeshStandardMaterial(fol
+      ? { vertexColors: true, roughness: 1, map: fol, ...ragged }
+      : { vertexColors: true, roughness: 1 }), Math.floor(2600 * N), true);
+    const bamboo = mk(bambooGeo, new THREE.MeshStandardMaterial(fol
+      ? { color: '#ffffff', roughness: 1, map: fol, ...ragged }
+      : { color: '#ffffff', roughness: 1, flatShading: true }), Math.floor(700 * N), true);
     const walls = mk(wallGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1 }), Math.floor(1900 * N), true);
     const roofs = mk(roofGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55, metalness: 0.35 }), Math.floor(650 * N), true);
     const fields = mk(fieldGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', map: groundTex(), roughness: 1 }), Math.floor(260 * N));
@@ -505,11 +526,11 @@ export class River {
     const bathers = [];
     this.spots = { ghat: [], mosque: [], erode: [] };   // for testing    // people at the bathing ghats, made into one crowd at the end
 
-    const greens = ['#3f6b2a', '#4c7a2e', '#365e26', '#557f34', '#2f5523', '#62893a'];
+    const greens = ['#3a6328', '#456f2b', '#2f5523', '#4f7531', '#28481f', '#5a7f36', '#3d5a2a', '#4a6a34'];
     const palmGreens = ['#5d8a35', '#6b9640', '#4f7a2c', '#78a04a'];
     const wallsC = ['#c9b48a', '#a88b63', '#d8cdb3', '#7a8f9e', '#b0b8ae', '#c97f5a', '#d9c06a', '#8fb3a0'];
     const roofC = ['#9aa3a8', '#7f8a90', '#a8562f', '#6f7a80', '#a7a28f', '#8b4a33'];
-    const fieldC = ['#8fbf3a', '#a5c94a', '#7aa832', '#c9c25a', '#6f9a2c'];
+    const fieldC = ['#7fa83a', '#8fae45', '#6e9532', '#b2a957', '#64892e', '#9a8f5a', '#7d9a4a'];
 
     // --- towns: water tanks on the roofs (the buildings themselves come from city.js) ---
     const tanks = mk(new THREE.CylinderGeometry(0.7, 0.7, 1.4, 6).translate(0, 0.7, 0), new THREE.MeshStandardMaterial({ color: '#1d1d1f', roughness: 0.6 }), Math.floor(3500 * N * 1.6));
@@ -529,7 +550,8 @@ export class River {
       tanks.far = 800;
       // tree shadows on the banks cost a lot (whole stretches of trees drawn again); only on High
       if (quality !== 'high') for (const k of [palmTrunk, palmCrown, trunks, canopy, bamboo]) k.cast = false;
-      canopy.loAt = trunks.loAt = palmTrunk.loAt = 750;
+      // (Medium and Low switch to the simple crowns sooner: there are more trees now, and phones feel it)
+      canopy.loAt = trunks.loAt = palmTrunk.loAt = quality === 'high' ? 750 : 380;
       palmCrown.far = palmTrunk.far = 2600;
     }
 
@@ -548,6 +570,19 @@ export class River {
             }
           }
           continue;
+        }
+        // the village groves: a dense belt of mango, jackfruit and rain trees just back from the bank, in
+        // clusters with gaps, so from the river the shore is the unbroken dark green wall it really is
+        {
+          const grove = 0.5 + 0.5 * Math.sin(s * 0.0042 + side * 2.1) * Math.sin(s * 0.0011 + side);
+          if (r() < (0.12 + grove * 0.35) * (quality === 'high' ? 1 : 0.6)) {
+            const d = 12 + Math.pow(r(), 1.6) * 120;
+            if (free(s, side, d)) {
+              const P = place(s, side, d), k = 4 + r() * 4.5, ty = groundAt(d);
+              push(trunks, P.x, ty, P.z, k * 0.45, k * 0.95, k * 0.45, r() * 6);
+              push(canopy, P.x, ty + k * 1.2, P.z, k * (1.1 + r() * 0.3), k * (0.75 + r() * 0.25), k * (1.1 + r() * 0.3), r() * 6, greens[Math.floor(r() * greens.length)]);
+            }
+          }
         }
         const u = r();
         if (u < 0.3) {
@@ -570,7 +605,12 @@ export class River {
           const d = 10 + r() * 140;
           if (!free(s, side, d)) continue;
           const P = place(s, side, d);
-          push(bamboo, P.x, groundAt(d), P.z, 5 + r() * 3, 11 + r() * 7, 5 + r() * 3, r() * 6);
+          // bamboo grows in groves round the homesteads: a few clumps together
+          const nb = 1 + Math.floor(r() * 3);
+          for (let k = 0; k < nb; k++) {
+            const Q = place(s + (r() - 0.5) * 16, side, d + (r() - 0.5) * 10), hb = 12 + r() * 8;
+            push(bamboo, Q.x, groundAt(d), Q.z, hb * 0.75, hb, hb * 0.75, r() * 6, ['#5d7f34', '#6a8a3a', '#56763a', '#738f3f'][Math.floor(r() * 4)]);
+          }
         } else if (u < 0.88) {
           // some houses stand on bamboo stilts right at the water's edge, as along the Meghna
           const stilt = r() < 0.28;
