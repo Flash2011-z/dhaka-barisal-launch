@@ -293,6 +293,13 @@ The game is built end to end. This pass goes over everything for realism, in thi
   - Passengers sit on the roof, and more come when the launch is crowded.
   - Diesel smoke trails from the exhaust stacks (`src/world/smoke.js`).
 - **Step 2 also:** a new hull from the photos: tall raked bow, sweeping sheer line, flared sides, red boot-top, a bow flagpole with an anchor flag, and the rings of ceiling lights under each deck front. Still to do: stern details, life rafts and water tanks on the roof.
+- **Step 2 done (5 Dec 2026), the rest of the launch models (`src/ships/launchFittings.js`):**
+  - The stern: twin rudders behind the transom, the name and "ঢাকা" (port of registry) painted on the transom, a railing along it, mooring bollards, and the national flag on a staff at the after end of the roof.
+  - An open gallery across the stern of every deck, with passengers at the rail watching the wake; more people stand at the stern rail when the launch is crowded.
+  - White life-raft canisters with orange straps in cradles tilted outboard along both roof edges, 3 to 5 a side depending on the licensed capacity.
+  - Black ribbed plastic water tanks on stands on the top cabin roof.
+  - Phone cost: at Sadarghat, about 3.5% more triangles and draw calls. The parts share geometry and the launch's own materials, the moored launches get lower-polygon versions, and the flag material is now shared by every launch.
+  - `tools/launchview.html` shows one launch on its own for checking the model (see the top of `tools/launchview.js` for the URL options).
 - **Asked for by the user on 5 Dec, done:**
   - A ship's wheel on screen (tap the hub to centre).
   - A 360° camera: drag to look round, pinch to zoom, double-tap to reset.
