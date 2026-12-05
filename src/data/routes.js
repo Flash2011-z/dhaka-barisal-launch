@@ -1,9 +1,10 @@
 // Routes and legs. A leg is one run (about 8 to 10 minutes).
 // IMPORTANT: stops, fares, capacities and times are first guesses. Check with someone who travels the route.
 
+// The Chandpur to Barisal leg is no longer a route of its own: it is the second half of Dhaka to Barisal.
+// Dhaka to Bhola takes its place in the menu (both added at the end of this file).
 export const ROUTES = [
-  { id: 'chandpur', legs: ['sad_cha'], unlock: 0 },
-  { id: 'barisal', legs: ['cha_bar'], unlock: 0 }
+  { id: 'chandpur', legs: ['sad_cha'], unlock: 0 }
 ];
 
 // Game clock: one real second on the river = this many game minutes.
@@ -190,6 +191,83 @@ export const LEGS = {
   }
 };
 
+// Chandpur to Ilisha (Bhola): the second half of the Dhaka to Bhola voyage. Past Boro Station Molehead,
+// then straight down the lower Meghna, the widest water of the trip, past Harina ferry ghat and Haimchar
+// on the left bank and the chars of Nilkamal on the right. Below Harina the Barisal launches bear off west
+// for the Kalabadar; the Bhola launches keep on south past Char Bhairabi, with Hizla far off to the west and
+// the Lakshmipur shore to the east, to Ilisha launch ghat at the north-east point of Bhola island.
+// River shape, places and banks follow the mapped launch routes and river banks (OpenStreetMap, via Overture
+// Maps): 52.5 km from Chandpur ghat to Ilisha ghat, 119 km from Sadarghat. Timings and fares are first guesses.
+LEGS.cha_bho = {
+  id: 'cha_bho',
+  from: 'cha',
+  to: 'bho',
+  length: 4600,
+  departHour: 12.5,
+  ghatLead: 30,
+  fareBase: 150,
+  fareMin: 100, fareMax: 260,
+  crowd: 900,
+  lateCrowd: 10,
+  fleet: 'bhola',
+  rival: 'karnafuli14',
+  origin: { en: 'CHANDPUR', bn: 'চাঁদপুর', len: 320, big: false, crowd: 220, seed: 8, slots: [-10, -27, -44, -61, -78, -95, 75, 92, 109], side: -1, moored: 'chandpur' },
+  // Ilisha launch ghat: on the Bhola shore, the right bank looking downstream, where the coast turns south
+  dest: { en: 'ILISHA, BHOLA', bn: 'ইলিশা, ভোলা', len: 280, big: false, crowd: 320, seed: 14, side: 1 },
+  km: 52.5,
+  board: 'ঢাকা - ভোলা - ঢাকা',
+  smog: 0,
+  text: { ghat: 'g_title_bh', calls: ['k1_bh', 'k2_bh', 'k3', 'k4_bh'], dock: 'w_dock_bh', docked: 'w_docked_bh', result: 'res_title_bh', current: 'w_current_bh' },
+  // River shape from OpenStreetMap (src/data/rivers.js): 52.5 km of the Meghna squeezed into 4.6 km. The real
+  // river is 4 to 9 km wide here, so the game's 1.5 km is the most it shows; the chars are where the map has them.
+  path: 'cha_bho',
+  // used only if the map data is missing
+  width: [[0, 900], [0.2, 1400], [1, 1500]],
+  bends: [[90, 4200, 0.2], [40, 2000, 1.4], [12, 900, 0.5]],
+  zones: [[0.23, 'z_meg'], [1.01, 'z_lmeg', 'w_lmeg']],
+  // the lower Meghna is open, rough water: the estuary swell reaches up to Bhola
+  waves: [[0, 0.7], [0.15, 0.95], [0.6, 1], [1, 0.9]],
+  current: [[0, 0.95], [0.5, 1], [1, 0.9]],
+  // silt-laden Meghna, a shade greyer toward the estuary
+  water: { at: [0, 0.5, 1], deep: ['#5c4e39', '#594d3b', '#55503f'], shallow: ['#8e7a5a', '#8a7a5c', '#857c62'] },
+  // chars (sandbanks): the island off Char Bhairabi, the chars of Nilkamal, and the big char across from Ilisha
+  chars: [
+    { at: 0.31, side: 0.5, len: 260, wid: 70 },
+    { at: 0.457, side: -0.5, len: 320, wid: 90 },
+    { at: 0.8, side: -0.55, len: 420, wid: 120 }
+  ],
+  headOnAt: 0.4,
+  traffic: { bulk: 10, boat: 14 },
+  pierSide: -1,
+  dueMinutes: 160,
+  // real km from Sadarghat in the comments; side from the map (-1 left, 1 right, looking downstream)
+  places: [
+    { at: 0.0, en: 'Chandpur', bn: 'চাঁদপুর' },
+    { at: 0.139, side: 1, en: 'Alu Bazar ferry ghat', bn: 'আলুবাজার ফেরিঘাট', sign: true },         // 73.8 km, Shariatpur shore
+    { at: 0.18, side: -1, en: 'Harina ferry ghat', bn: 'হরিণা ফেরিঘাট', sign: true, ghat: true },     // 75.9 km
+    { at: 0.23, side: 1, en: 'Lower Meghna', bn: 'নিম্ন মেঘনা' },                                     // 78.6 km: the Barisal launches bear off west
+    { at: 0.323, side: -1, en: 'Haimchar', bn: 'হাইমচর', sign: true },                               // 83.5 km
+    { at: 0.348, side: 1, en: 'Nilkamal', bn: 'নীলকমল', sign: true },                                // 84.8 km, the chars across the river
+    { at: 0.467, side: -1, en: 'Char Bhairabi', bn: 'চর ভৈরবী', sign: true, ghat: true },             // 91.0 km
+    { at: 0.673, side: 1, en: 'Hizla', bn: 'হিজলা' },                                                 // 101.9 km, far off to the west
+    { at: 0.867, side: -1, en: 'Majuchowdhurirhat', bn: 'মজুচৌধুরীর হাট' },                           // 112.1 km, Lakshmipur shore, far to the east
+    { at: 0.97, en: 'Ilisha, Bhola', bn: 'ইলিশা, ভোলা' }                                              // 119 km
+  ],
+  towns: [
+    { from: -0.15, to: 0.05, side: -1, minH: 3, maxH: 17, dens: 0.62, depth: 230, kind: 'chandpur', trees: 0.3 },   // Chandpur behind you
+    { from: 0.17, to: 0.19, side: -1, minH: 3, maxH: 9, dens: 0.3, depth: 90, trees: 0.3 },      // Harina
+    { from: 0.13, to: 0.148, side: 1, minH: 3, maxH: 8, dens: 0.25, depth: 80, trees: 0.35 },    // Alu Bazar
+    { from: 0.31, to: 0.335, side: -1, minH: 3, maxH: 10, dens: 0.3, depth: 100, trees: 0.3 },   // Haimchar
+    { from: 0.458, to: 0.476, side: -1, minH: 3, maxH: 8, dens: 0.25, depth: 80, trees: 0.35 },  // Char Bhairabi
+    { from: 0.93, to: 1.15, side: 1, minH: 3, maxH: 14, dens: 0.48, depth: 170, trees: 0.35 }    // Ilisha: a bazaar town among trees behind the embankment
+  ],
+  bridges: [],
+  landmarks: [
+    { kind: 'ilish', at: 0, side: -1, back: 70, offS: 75, en: '', bn: '' },
+    { kind: 'molehead', at: 0.001, side: -1, back: 0, offS: 255, en: 'Boro Station Molehead', bn: 'বড় স্টেশন মোলহেড', sub_en: 'Where the Padma meets the Meghna', sub_bn: 'যেখানে পদ্মা আর মেঘনা মেশে' }
+  ]
+};
+
 // ---------------------------------------------------------------------------------------------
 // Joining legs into one continuous voyage.
 // A joined leg is made from the legs above, so any fix to their river shape, places, towns or landmarks
@@ -282,3 +360,25 @@ LEGS.sad_bar = joinLegs('sad_bar', ['sad_cha', 'cha_bar'], {
 });
 
 ROUTES.push({ id: 'dhaka_barisal', legs: ['sad_bar'], unlock: 0 });
+
+// Dhaka to Bhola via Chandpur: the morning launch. Out of Sadarghat at 09:00, down the Buriganga, the
+// Dhaleshwari and the Meghna, past Chandpur around noon (the Dhuhr azan from the bank), then down the open
+// lower Meghna to Ilisha launch ghat on Bhola in the late afternoon. 119 km on the mapped launch route.
+// IMPORTANT: the timetable and fare are first guesses from published timetables (Karnafuli-14 leaves Sadarghat
+// for Ilisha at 09:00; deck fare about ৳300). Check with someone who travels the route.
+LEGS.sad_bho = joinLegs('sad_bho', ['sad_cha', 'cha_bho'], {
+  departHour: 9,
+  km: 119,
+  dueMinutes: 410,          // 09:00 to about 15:50
+  fareBase: 300,
+  fareMin: 200, fareMax: 500,
+  crowd: 2100,
+  lateCrowd: 18,
+  fleet: 'bhola',           // only the Bhola launches: the Chandpur ones lie at Chandpur as you pass
+  rival: 'karnafuli14',
+  board: 'ঢাকা - ভোলা - ঢাকা',
+  traffic: { bulk: 10, boat: 16 },
+  text: { ghat: 'g_title_dbh', calls: ['k1_bh', 'k2_bh', 'k3', 'k4_bh'], dock: 'w_dock_bh', docked: 'w_docked_bh', result: 'res_title_bh', current: 'w_current_bh' }
+});
+
+ROUTES.push({ id: 'dhaka_bhola', legs: ['sad_bho'], unlock: 0 });

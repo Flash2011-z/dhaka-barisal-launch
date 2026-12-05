@@ -130,7 +130,60 @@ export const LAUNCHES = [
   L('eagle3', 'EAGLE-3', 'ঈগল-৩', [58, 10.5, 3, 650], { hull: '#f7f8f6', lower: '#d3d8de', boot: '#1f3f78', bottom: '#151515', stripe: '#e2b400', stripe2: '#1f4fa8', roof: '#e2b400', funnel: '#1f4fa8' }),
   L('newalborak', 'NEW AL-BORAK', 'নিউ আল-বোরাক', [64, 11, 3, 800], { hull: '#fafaf7', boot: '#4a1a1a', bottom: '#141414', stripe: '#8b1a1a', stripe2: '#0a7b3e', roof: '#e6e3da', funnel: '#8b1a1a' }),
   L('russell3', 'PRINCE OF RUSSELL-3', 'প্রিন্স অব রাসেল-৩', [60, 10.5, 3, 700], { hull: '#f6f7f9', band: '#c8cfe6', boot: '#2a2f6b', bottom: '#151515', stripe: '#2a3a9e', stripe2: '#d93a3a', roof: '#2a3a9e', funnel: '#d93a3a' }),
-  L('tutul', 'TUTUL', 'তুতুল', [52, 9.5, 2, 500], { hull: '#fbfaf6', boot: '#6b1f4a', bottom: '#151515', stripe: '#c2185b', stripe2: '#3aa0d8', roof: '#c2185b', funnel: '#3aa0d8' })
+  L('tutul', 'TUTUL', 'তুতুল', [52, 9.5, 2, 500], { hull: '#fbfaf6', boot: '#6b1f4a', bottom: '#151515', stripe: '#c2185b', stripe2: '#3aa0d8', roof: '#c2185b', funnel: '#3aa0d8' }),
+  // ---- Dhaka to Bhola launches ----
+  // Real launches on the Sadarghat to Bhola (Ilisha) timetable: the morning sailings (Doel Pakhi-1 at 07:00,
+  // Karnafuli-14 at 09:00) and the evening and night ones (Tasrif-1 and -2, Karnafuli-11, Farhan, Asa Jaoa-4,
+  // Al Walid-9). Mid-sized three-deckers, between the Chandpur launches and the big Barisal ones.
+  // Sizes and colours are first guesses: send photos and they can be matched exactly.
+  {
+    id: 'karnafuli14', name: 'KARNAFULI-14', bn: 'কর্ণফুলী-১৪',
+    len: 74, beam: 12.5, decks: 3, capacity: 950,
+    speed: 1.04, turn: 1.0, stab: 1.0,
+    hull: '#f7f7f3', band: '#c9d6e6', boot: '#1c3f7a', bottom: '#161616', stripe: '#1d4f9c', stripe2: '#d2232a', roof: '#1d4f9c', funnel: '#d2232a'
+  },
+  {
+    id: 'karnafuli11', name: 'KARNAFULI-11', bn: 'কর্ণফুলী-১১',
+    len: 72, beam: 12.5, decks: 3, capacity: 900,
+    speed: 1.0, turn: 1.02, stab: 1.02,
+    hull: '#f8f8f4', band: '#d6dbe8', boot: '#2a2f6e', bottom: '#151515', stripe: '#2c3d94', stripe2: '#f0a81c', roof: '#2c3d94', funnel: '#f0a81c'
+  },
+  {
+    id: 'tasrif1', name: 'TASRIF-1', bn: 'তাসরিফ-১',
+    len: 70, beam: 12, decks: 3, capacity: 900,
+    speed: 1.05, turn: 1.06, stab: 0.94,
+    hull: '#f6f7f2', band: '#cfe3d2', boot: '#0f5f3a', bottom: '#141414', stripe: '#13874b', stripe2: '#e23b2e', roof: '#13874b', funnel: '#e23b2e'
+  },
+  {
+    id: 'tasrif2', name: 'TASRIF-2', bn: 'তাসরিফ-২',
+    len: 68, beam: 12, decks: 3, capacity: 850,
+    speed: 1.03, turn: 1.08, stab: 0.93,
+    hull: '#f6f7f2', band: '#d9e8d0', boot: '#22603a', bottom: '#141414', stripe: '#1e9a5a', stripe2: '#f2c200', roof: '#1e9a5a', funnel: '#f2c200'
+  },
+  {
+    id: 'doelpakhi1', name: 'DOEL PAKHI-1', bn: 'দোয়েল পাখি-১',
+    len: 64, beam: 11, decks: 3, capacity: 750,
+    speed: 1.07, turn: 1.12, stab: 0.89,
+    hull: '#fbfbf7', band: '#e2d6ef', boot: '#3b2468', bottom: '#151515', stripe: '#4a2c8a', stripe2: '#ff8a1c', roof: '#4a2c8a', funnel: '#ff8a1c'
+  },
+  {
+    id: 'farhan4', name: 'FARHAN-4', bn: 'ফারহান-৪',
+    len: 72, beam: 12.5, decks: 3, capacity: 900,
+    speed: 0.99, turn: 0.98, stab: 1.05,
+    hull: '#f5f4ee', band: '#efd6cf', boot: '#7a1d14', bottom: '#181818', stripe: '#b3261e', stripe2: '#1b8fa3', roof: '#b3261e', funnel: '#1b8fa3'
+  },
+  {
+    id: 'asajaoa4', name: 'ASA JAOA-4', bn: 'আসা যাওয়া-৪',
+    len: 76, beam: 13, decks: 3, capacity: 1000,
+    speed: 0.97, turn: 0.92, stab: 1.1,
+    hull: '#ffffff', band: '#f3e3b8', boot: '#5c3a12', bottom: '#191919', stripe: '#d98e04', stripe2: '#0a6e8a', roof: '#d98e04', funnel: '#0a6e8a'
+  },
+  {
+    id: 'alwalid9', name: 'AL WALID-9', bn: 'আল-ওয়ালীদ-৯',
+    len: 66, beam: 11.5, decks: 3, capacity: 800,
+    speed: 1.01, turn: 1.05, stab: 0.96,
+    hull: '#f7f6f1', band: '#cde4e4', boot: '#0e4f57', bottom: '#151515', stripe: '#0f7f8a', stripe2: '#c8102e', roof: '#0f7f8a', funnel: '#c8102e'
+  }
 ];
 
 // a launch from its size: [length, beam, decks, licensed passengers] and colours. Speed, turning and
@@ -158,7 +211,9 @@ export const FLEETS = {
   barisal: ['mkhan7', 'sundarban16', 'adventure9', 'parabat12', 'kirtonkhola10', 'sundarban11',
     'sundarban10', 'sundarban7', 'sundarban8', 'surovi7', 'surovi8', 'manami', 'kamal1', 'parabat2', 'parabat7', 'parabat9', 'parabat11', 'adventure1'],
   chandpur: ['sonartori1', 'eagle7', 'rafrafa2', 'imamhasan5', 'moyur7', 'meghnarani',
-    'sonartori2', 'bogdadia7', 'zamzam1', 'takwa', 'mitali4', 'swarnadwip8', 'imamhasan2', 'moyur2', 'eagle3', 'newalborak', 'russell3', 'tutul']
+    'sonartori2', 'bogdadia7', 'zamzam1', 'takwa', 'mitali4', 'swarnadwip8', 'imamhasan2', 'moyur2', 'eagle3', 'newalborak', 'russell3', 'tutul'],
+  // Sadarghat to Bhola (Ilisha), past Chandpur without calling, and lying at Ilisha ghat
+  bhola: ['tasrif1', 'karnafuli14', 'karnafuli11', 'doelpakhi1', 'farhan4', 'asajaoa4', 'alwalid9', 'tasrif2']
 };
 // the board on the front of the lowest deck says the launch's own route
 const BOARDS = { barisal: 'ঢাকা - বরিশাল - ঢাকা', chandpur: 'ঢাকা - চাঁদপুর - ঢাকা', bhola: 'ঢাকা - ভোলা - ঢাকা' };
