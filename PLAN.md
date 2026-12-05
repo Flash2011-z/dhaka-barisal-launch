@@ -328,7 +328,7 @@ The game is built end to end. This pass goes over everything for realism, in thi
     - Automatic quality steps: no shadows, then resolution down to 85%, then no glow, then 70%.
     - An FPS counter in Settings.
 - **Speed pass 2 (5 Dec 2026): measured, then tuned the automatic quality.**
-  - New bench `tools/fpsbench.mjs` (`npm run preview`, then `node tools/fpsbench.mjs low,medium,high 4`). It puts the launch at the four test spots (Sadarghat, mid-river, the storm at its height, full night) on a 720×1600 phone screen, with the CPU slowed 4× to stand in for an old phone. The GPU is software, so its fps are not phone fps; what carries over is draw calls, triangles and the game's own main-thread time per frame.
+  - New bench `tools/fpsbench.mjs` (`npm run build`, `npx vite preview --port 5173`, then `node tools/fpsbench.mjs low,medium,high 4`). It puts the launch at the four test spots (Sadarghat, mid-river, the storm at its height, full night) on a 720×1600 phone screen, with the CPU slowed 4× to stand in for an old phone. The GPU is software, so its fps are not phone fps; what carries over is draw calls, triangles and the game's own main-thread time per frame.
   - Main-thread ms per frame, CPU slowed 4× (under 33 ms is needed for 30 fps):
 
     | Quality | Sadarghat | Mid-river | Storm | Night | Draw calls |

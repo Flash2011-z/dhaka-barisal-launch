@@ -1,7 +1,8 @@
 // Frame-cost bench for the four test spots in PLAN.md: Sadarghat, mid-river, the storm and night.
 // usage: node tools/fpsbench.mjs [quality,...] [cpuSlowdown]
 //   e.g. node tools/fpsbench.mjs low,medium,high 4
-// Needs the dev server (npm run dev). Set CHROME to your Chrome / Chromium binary.
+// Needs the game served at URL (default http://localhost:5173/): npm run build, then npx vite preview --port 5173
+// (npm run dev works too, but is slower to start). Set CHROME to your Chrome / Chromium binary.
 // The GPU is software (SwiftShader), so the fps here are only good for comparing scenes and settings,
 // not as phone numbers. What carries over to a phone: draw calls, triangles (all passes, shadows and
 // reflection included), pixels drawn, and the game's own JavaScript time per frame (with the CPU slowed
