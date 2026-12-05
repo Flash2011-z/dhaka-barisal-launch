@@ -183,3 +183,93 @@ export const LEGS = {
     ]
   }
 };
+
+// ---------------------------------------------------------------------------------------------
+// Joining legs into one continuous voyage.
+// A joined leg is made from the legs above, so any fix to their river shape, places, towns or landmarks
+// shows up in the long voyage too. Positions along a leg (at, from, to, the tables) are rescaled to the
+// whole voyage; metres (len, offS, smog) stay as they are. Each leg keeps its own bends (see River.center).
+
+// rescale a [[u, value], ...] table from one leg into the voyage. lo..hi is the leg's share of the voyage.
+const mapTable = (tab, lo, hi) => tab.map(([u, v]) => [lo + u * (hi - lo), v]);
+
+// the Buriganga-Meghna current when a leg sets none (the same as River.current's default)
+const DEFAULT_CURRENT = [[0, 0.35], [0.5, 0.35], [0.85, 0.95], [1, 0.95]];
+const DEFAULT_WATER = { deep: ['#2a302a', '#4d4535'], shallow: ['#46503f', '#7d6f52'] };
+
+export function joinLegs(id, parts, over = {}) {
+  const legs = parts.map((p) => LEGS[p]);
+  const total = legs.reduce((a, l) => a + l.length, 0);
+  const first = legs[0], last = legs[legs.length - 1];
+  const out = {
+    ...first, id, path: id, from: first.from, to: last.to, length: total,   // path: the voyage's own map data (src/data/rivers.js)
+    origin: first.origin, dest: last.dest,
+    km: legs.reduce((a, l) => a + l.km, 0),
+    segments: [], stops: [],
+    width: [], waves: [], current: [], zones: [], chars: [], places: [], towns: [], bridges: [], landmarks: [],
+    water: { at: [], deep: [], shallow: [] }
+  };
+  let s0 = 0;
+  legs.forEach((l, i) => {
+    const lo = s0 / total, hi = (s0 + l.length) / total, k = hi - lo;
+    const at = (u) => lo + u * k;
+    const isFirst = i === 0, isLast = i === legs.length - 1;
+    // what lies before the start of a later leg, or after the end of an earlier one, belongs to the next leg
+    const keep = (u) => (isFirst || u >= 0) && (isLast || u <= 1);
+    out.segments.push({ s0, L: l.length, bends: l.bends });
+    // tables: nudge a later leg's first point so two points never share a position
+    const tab = (t) => mapTable(t, lo, hi).map(([u, v], j) => [isFirst || j ? u : u + 1e-4, v]);
+    out.width.push(...tab(l.width));
+    out.waves.push(...tab(l.waves));
+    out.current.push(...tab(l.current || DEFAULT_CURRENT));
+    out.zones.push(...l.zones.map(([u, ...rest]) => [isLast ? at(u) : Math.min(at(u), hi), ...rest]));
+    out.chars.push(...l.chars.map((c) => ({ ...c, at: at(c.at) })));
+    // the ghat between two legs is a place on the way, so drop the later leg's copy of it
+    out.places.push(...l.places.filter((p) => isFirst || p.at > 0.01).map((p) => ({ ...p, at: at(p.at) })));
+    out.towns.push(...l.towns.filter((t) => keep(t.from) || keep(t.to)).map((t) => ({
+      ...t, from: at(isFirst ? t.from : Math.max(0, t.from)), to: at(isLast ? t.to : Math.min(1, t.to))
+    })));
+    out.bridges.push(...l.bridges.filter((b) => keep(b.at)).map((b) => ({ ...b, at: at(b.at) })));
+    // a landmark both legs show (the Chandpur molehead, the ilish statue) is kept once
+    const before = out.landmarks.slice();
+    for (const lm of l.landmarks) {
+      const s = s0 + lm.at * l.length + (lm.offS || 0);
+      const dup = before.some((o) => o.kind === lm.kind && Math.abs(o.at * total + (o.offS || 0) - s) < 400);
+      if (!dup) out.landmarks.push({ ...lm, at: at(lm.at) });
+    }
+    const w = l.water || DEFAULT_WATER;
+    out.water.at.push(lo + 1e-4, hi);
+    out.water.deep.push(...w.deep);
+    out.water.shallow.push(...w.shallow);
+    // the scenery that belongs to a stretch of river: brick kilns south of Dhaka, cut banks on the Meghna
+    if (!l.night && out.kilnsTo === undefined) out.kilnsTo = at(l.kilnsTo ?? 0.72);
+    if (!isLast) out.stops.push({ at: hi, ghat: l.dest, side: l.dest.side ?? l.pierSide, next: legs[i + 1] });
+    s0 += l.length;
+  });
+  out.zones[out.zones.length - 1][0] = 1.01;
+  out.headOnAt = (first.headOnAt * first.length) / total;
+  return Object.assign(out, over);
+}
+
+// Dhaka to Barisal via Chandpur: the classic overnight launch. Sadarghat at night, down the Buriganga,
+// the Dhaleshwari and the Meghna, past Chandpur around midnight, then the lower Meghna, the Kalabadar
+// and the Kirtankhola to Barisal at dawn.
+// IMPORTANT: the timetable and fare are first guesses from what is commonly reported (leave about 20:30,
+// arrive about 05:00, deck fare about ৳400). Check with someone who travels the route.
+LEGS.sad_bar = joinLegs('sad_bar', ['sad_cha', 'cha_bar'], {
+  departHour: 20.5,
+  km: 158,                  // the BIWTC launch track on OpenStreetMap, Sadarghat to Barisal
+  dueMinutes: 510,          // 20:30 to 05:00
+  fareBase: 400,
+  fareMin: 280, fareMax: 650,
+  crowd: 2300,
+  lateCrowd: 20,
+  board: 'ঢাকা - বরিশাল - ঢাকা',
+  night: true,
+  azanAt: (24 + 4.9) * 60,  // the Fajr azan, the next morning
+  azanText: 'w_azan_cb',
+  traffic: { bulk: 10, boat: 16 },
+  text: { ghat: 'g_title_db', calls: ['k1_cb', 'k2_cb', 'k3', 'k4_cb'], dock: 'w_dock_cb', docked: 'w_docked_cb', result: 'res_title_cb', current: 'w_current_cb' }
+});
+
+ROUTES.push({ id: 'dhaka_barisal', legs: ['sad_bar'], unlock: 0 });

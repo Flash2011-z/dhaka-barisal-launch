@@ -25,6 +25,12 @@ function lerpTable(table, u) {
   return table[table.length - 1][1];
 }
 
+function bendX(bends, s) {
+  let x = 0;
+  for (const [a, w, p] of bends) x += a * (Math.sin((2 * Math.PI * s) / w + p) - Math.sin(p));
+  return x;
+}
+
 export { rng };
 
 export class River {
@@ -39,10 +45,11 @@ export class River {
   }
 
   u(s) { return s / this.L; }
-  // bends fade out near both ghats, so the river runs straight past the pontoons
-  fade(s) {
+  // bends fade out near both ghats, so the river runs straight past the pontoons.
+  // s is measured from the start of a stretch of river L metres long.
+  fade(s, L = this.L) {
     const sm = (k) => { k = Math.max(0, Math.min(1, k)); return k * k * (3 - 2 * k); };
-    return sm((s - 120) / 450) * (1 - sm((s - (this.L - 650)) / 520));
+    return sm((s - 120) / 450) * (1 - sm((s - (L - 650)) / 520));
   }
   // smooth (Catmull-Rom) lookup in a table sampled every path.step metres
   sampleRow(row, s) {
@@ -52,11 +59,18 @@ export class River {
     const t2 = t * t, t3 = t2 * t;
     return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t3);
   }
+  // the real river shape when there is map data for the leg. Otherwise sine-wave bends: a voyage made of
+  // several legs (see joinLegs) keeps each leg's own bends, and the river runs straight past the ghat
+  // between two legs, as it does past the ghats at either end
   center(s) {
     if (this.path) return this.sampleRow(this.path.x, s);
+    if (!this.leg.segments) return bendX(this.leg.bends, s) * this.fade(s);
     let x = 0;
-    for (const [a, w, p] of this.leg.bends) x += a * (Math.sin((2 * Math.PI * s) / w + p) - Math.sin(p));
-    return x * this.fade(s);
+    for (const g of this.leg.segments) {
+      const ls = s - g.s0;
+      if (ls > -200 && ls < g.L + 200) x += bendX(g.bends, ls) * this.fade(ls, g.L);
+    }
+    return x;
   }
   slope(s) { return (this.center(s + 1) - this.center(s - 1)) / 2; }
   dir(s) { return Math.atan(this.slope(s)); }
@@ -549,7 +563,7 @@ export class River {
               push(cows, Q.x, groundAt(dd), Q.z, 1, 1, 1, r() * 6.28, ['#f0ece2', '#8a5a3a', '#2b2622', '#c9a27a', '#6e4a32'][Math.floor(r() * 5)]);
             }
           }
-        } else if (u < 0.94 && s > 700 && s < this.L * 0.72) {
+        } else if (u < 0.94 && s > 700 && s < this.L * (this.leg.kilnsTo ?? 0.72)) {
           // a brick kiln, as all along the rivers south of Dhaka: a tall tapered chimney trailing smoke,
           // the long low kiln mound, and stacks of fresh bricks drying round it
           const d = 110 + r() * 330;
