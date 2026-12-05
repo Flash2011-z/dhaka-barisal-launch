@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { save, persist } from '../core/save.js';
-import { t, setLang, getLang, launchName, num } from '../core/i18n.js';
+import { t, setLang, getLang, launchName, num, money } from '../core/i18n.js';
 import { Sound } from '../core/audio.js';
 import { Input } from '../core/input.js';
 import { LAUNCHES, launchById, fleetOf, mooredPicker } from '../data/launches.js';
@@ -23,6 +23,7 @@ import { buildGhat } from '../world/ghat.js';
 import { buildLaunch, setRouteBoard } from '../ships/launchBuilder.js';
 import { Boat } from '../ships/physics.js';
 import { Traffic, RivalAI } from '../ships/traffic.js';
+import { Fishing } from '../ships/fishing.js';
 import { pontoonPush } from '../ships/solids.js';
 import { Undock } from '../ships/undock.js';
 import { HUD, show } from '../ui/hud.js';
@@ -34,6 +35,7 @@ const FUEL_RATE = 190;        // taka per second at power 1 for a 75 m launch
 const REPAIR_PER_PCT = 1500;  // taka per percent of hull damage
 // the most hull one knock can take: a hard hit hurts badly, but a sound launch survives a single one
 const MAX_HIT = { bank: 20, pier: 30, vessel: 38 };
+const NET_FINE = 1500;   // taka the fishermen ask for a net run over (a gill net costs thousands to mend)
 const GANGWAY_RATE = 70;      // passengers boarding per game minute
 
 const CAM_MODES = ['chase', 'high', 'bridge', 'wingL', 'wingR'];
@@ -225,6 +227,10 @@ export class Game {
       ...this.stopGhats.map((x) => ({ s0: x.s - 300, s1: x.s + 300, side: x.side, d: 130 }))];
     this.traffic.bridges = this.bridges;
     this.traffic.shadows = this.high;
+    // ilish boats with their nets out, cast-net dingis and lift nets, laid out ahead as you go
+    this.fishing = new Fishing(scene, river, leg, this.traffic, this.quality);
+    this.traffic.fishing = this.fishing;
+    this.fishing.onSay = (k) => { if (this.state !== 'voyage') return false; this.hud.toast(t(k), '', 6, 1); return true; };
 
     // docking target marker on the water
     const mk = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 4, 1, Math.PI / 4), new THREE.MeshBasicMaterial({ color: '#ffd24a', transparent: true, opacity: 0.8, depthWrite: false, fog: false }));
@@ -384,7 +390,7 @@ export class Game {
       fare: leg.fareBase - 10, rivalFare: leg.fareBase, fareT: 4,
       limit: spec.capacity, pool: leg.crowd * 0.12, rpool: leg.crowd * 0.1, boarded: 0, rboarded: 0,
       rivalDepart: depart + 2, rivalLeft: false, shoutT: 2,
-      fuel: 0, hull: 100, comfort: 100, fines: 0, washes: 0, boatHits: 0, maxRoll: 0,
+      fuel: 0, hull: 100, comfort: 100, fines: 0, washes: 0, boatHits: 0, netsCut: 0, maxRoll: 0,
       headOn: null, headOnDone: false, dockSaid: false, dockHold: 0, docked: false,
       rivalDocked: false, rivalFirst: false, aheadSign: 0, zone: '', sunsetSaid: false,
       bankCD: 0, groundCD: 0, shallowSaid: {}, passedSaid: false, wrongCD: 0, rollSaid: 0, panicSaid: false, washSaid: false,
@@ -396,6 +402,8 @@ export class Game {
     };
     river.stormK = 0;
     this.sky.setDay(wxPlan.doy);
+    // the fishermen are out according to the season (the October ilish ban, the spring sanctuaries)
+    this.fishing.reset(wxPlan.doy, this.player.s);
     // the calls to prayer that fall during this run, at the real times for the date
     this.azan?.stop();
     this.azan = new AzanCalls(planAzan(wxPlan.sun, depart - leg.ghatLead, depart + leg.dueMinutes + 60, !!leg.origin.big), river);
@@ -1191,6 +1199,13 @@ export class Game {
       if (hitN) onHit(hitN.nx, hitN.nz);
       return !!hitN;
     };
+    // running over a fishing net cuts it: the fishermen want paying for it (the rival's cuts are her own affair)
+    if (Math.abs(p.v) > 0.5 && this.fishing.cutBy(p.circles(), p.s)) {
+      R.netsCut++;
+      R.fines += NET_FINE;
+      this.hud.toast(t('w_netCut', { fine: money(NET_FINE) }), 'warn', 4, 3);
+    }
+    this.fishing.cutBy(this.rival.circles(), this.rival.s, false);
     for (const v of this.traffic.list) {
       if (Math.abs(v.s - p.s) > 120) continue;
       const dist = Math.hypot(v.x - p.x, v.s - p.s);
@@ -1309,7 +1324,7 @@ export class Game {
     const pts = {
       profit: Math.round(profit / 100),
       time: late <= 0 ? 600 + Math.min(150, Math.round(-late * 5)) : Math.max(0, Math.round(600 - late * 20)),
-      safety: Math.max(0, Math.round(R.comfort * 5 + R.hull * 3 - Math.max(0, R.lf - 1) * 600 - R.washes * 40 - R.boatHits * 120)),
+      safety: Math.max(0, Math.round(R.comfort * 5 + R.hull * 3 - Math.max(0, R.lf - 1) * 600 - R.washes * 40 - R.boatHits * 120 - R.netsCut * 60)),
       rival: beatRival ? 400 : 0
     };
     const score = Math.max(0, pts.profit + pts.time + pts.safety + pts.rival);
@@ -1574,6 +1589,7 @@ export class Game {
       this.R.night = n;
       for (const m of [this.pMesh, this.rMesh, ...this.mooredSrc]) m.userData.setNight(n);
       this.river.setNight(n);
+      this.fishing.setNight(n);
       this.lm.setNight(n);
       this.fromGhat.userData.setNight(n);
       this.toGhat.userData.setNight(n);
@@ -1639,6 +1655,7 @@ export class Game {
       }
     }
     if (n > 0.05) launchLights(this.water, [this.pMesh, this.rMesh, ...this.moored], cam.position);
+    this.fishing.draw(this.clockT, cam, this.scene.fog.density);
     if (this.bloom) {
       // by day only the sun itself glows (a lower threshold lets the whole bright sky bleed a milky veil over
       // the picture); at night the lamps and LED strips do
@@ -1671,6 +1688,7 @@ export class Game {
     this.camera.fov = (this.aspect < 1 ? 72 : 60) + (['bridge', 'wingL', 'wingR'].includes(this.camMode) ? 6 : 0);
     this.smoke.setScale(h * (this.renderer.getPixelRatio ? this.renderer.getPixelRatio() : 1), this.camera.fov);
     this.spray.setScale(h * (this.renderer.getPixelRatio ? this.renderer.getPixelRatio() : 1), this.camera.fov);
+    this.fishing?.setScale(h * (this.renderer.getPixelRatio ? this.renderer.getPixelRatio() : 1), this.camera.fov);
     this.river?.plumes?.setScale(h * (this.renderer.getPixelRatio ? this.renderer.getPixelRatio() : 1), this.camera.fov);
     this.camera.updateProjectionMatrix();
   }

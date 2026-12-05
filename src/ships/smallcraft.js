@@ -182,7 +182,8 @@ const NOUKA = [
   { base: '#3a2a1e', band: '#e0a020', stripe: '#2f6db0', rim: '#2a1e14', inner: '#6a4c30' },
   { base: '#5a3d24', band: '#7a5634', stripe: '#c8b07a', rim: '#3a2618', inner: '#6b4a2e' }
 ];
-// opts: { roof: false (no chhoi), pax: n seated passengers (a Sadarghat ferry), net: true (a fishing boat with its net) }
+// opts: { roof: false (no chhoi), pax: n seated passengers (a Sadarghat ferry) }
+// (the fishing boats are buildIlishBoat and buildDingi, below)
 export function buildNouka(seed = 0, opts = {}) {
   const r = rnd(seed + 7);
   const g = new THREE.Group();
@@ -225,11 +226,6 @@ export function buildNouka(seed = 0, opts = {}) {
       const z = -len * 0.22 + (i / Math.max(1, opts.pax - 1)) * len * 0.42;
       person(g, r, (i % 2 ? 0.35 : -0.35), mid.y + 0.15, z, true, (r() - 0.5) * 0.8);
     }
-  } else if (opts.net) {
-    // a fisherman hauling the net, and the net heaped in the boat
-    person(g, r, 0.4, mid.y + 0.12, -len * 0.15, false, Math.PI / 2);
-    const ng = new THREE.SphereGeometry(0.7, 8, 5); ng.scale(1.2, 0.35, 1.4);
-    part(g, ng, '#5a6a5a', -0.2, mid.y + 0.25, len * 0.05);
   } else if (r() < 0.6) {
     // a load: sacks or a heap of vegetables
     for (let i = 0; i < 6; i++) {
@@ -240,18 +236,6 @@ export function buildNouka(seed = 0, opts = {}) {
   // the boatman at the stern, and his long steering oar (animated)
   const sz = len * 0.34, sf = hull.floorAt(sz);
   person(g, r, 0.15, sf.y + 0.12, sz, false, Math.PI * 0.1);
-  if (opts.net) {
-    // the net's line of floats on the water, curving away behind, with a bamboo flag pole at the far end
-    const n = 26;
-    for (let i = 0; i < n; i++) {
-      const a = (i / (n - 1)) * Math.PI * 0.9, R = 16;
-      const x = Math.sin(a) * R * 1.1 + 1.5, z = len * 0.4 + (1 - Math.cos(a)) * R * 0.8;
-      part(g, new THREE.SphereGeometry(0.16, 6, 4), i % 3 ? '#f2f0e6' : '#e07a20', x, 0.05, z);
-    }
-    const ex = Math.sin(Math.PI * 0.9) * 17.6 + 1.5, ez = len * 0.4 + (1 - Math.cos(Math.PI * 0.9)) * 12.8;
-    cyl(g, 0.05, 0.05, 3, '#b59a62', ex, 1.4, ez, 0, 0, 0, 5);
-    box(g, 0.02, 0.45, 0.7, '#d62828', ex, 2.7, ez + 0.36);
-  }
   mergeStatic(g);
   const oar = new THREE.Group();
   cyl(oar, 0.05, 0.05, 4.2, '#6a4a2a', 0, 0, 2.1, Math.PI / 2, 0, 0, 5);
@@ -568,5 +552,227 @@ export function buildDredger(seed = 0) {
   if (r() < 0.6) person(g, r, -beam * 0.3, 0.8, len * 0.38, true, r() * 6);
   mergeStatic(g);
   g.userData = { length: len, beam, kind: 'bulk', type: 'dredger' };
+  return g;
+}
+
+// ---------------- ilish (hilsa) fishing boat ----------------
+// The wooden boats that work the Meghna for ilish off Chandpur, Haimchar, Hizla and Bhola: a long, narrow,
+// tarred hull with a high upswept bow and stern, a painted band or two, a small diesel at the stern driving a
+// long-tail shaft, a low bamboo or tarpaulin shelter aft, and the drift net heaped amidships under its orange
+// floats. A crew of four to seven: some haul the net over the side, one steers, the catch goes in a plastic tub.
+// opts: { haul: side (-1 or 1) the crew work the net over, or 0 }
+const ILISH = [
+  { base: '#2a221c', band: '#2f6db0', stripe: '#e8c84a', rim: '#1e1915', inner: '#5a4230' },
+  { base: '#33271d', band: '#b8322b', stripe: '#f0e6c8', rim: '#1e1915', inner: '#5f4632' },
+  { base: '#2b2a24', band: '#1f8a5b', stripe: '#f2efe6', rim: '#1a1814', inner: '#5a4632' },
+  { base: '#3a2c20', band: '#e0a020', stripe: '#b8322b', rim: '#241a12', inner: '#6a4c30' },
+  { base: '#24221f', band: '#3a3f8f', stripe: '#e0b040', rim: '#16130f', inner: '#584330' },
+  { base: '#4a3826', band: '#5a4632', stripe: '#c8b07a', rim: '#2e2216', inner: '#6b4a2e' }
+];
+export function buildIlishBoat(seed = 0, opts = {}) {
+  const r = rnd(seed + 401);
+  const g = new THREE.Group();
+  const len = 10.5 + r() * 4, beam = 2.6 + r() * 0.6;
+  const pal = ILISH[seed % ILISH.length];
+  const hull = loftHull({
+    len, beam, depth: 1.1, draft: 0.38, bowRise: 1.75 + r() * 0.4, sternRise: 1.15, keelRise: 0.5,
+    bands: [{ d: 0.07, c: pal.rim }, { d: 0.24, c: pal.band }, { d: 0.31, c: pal.stripe }],
+    base: pal.base, bottom: '#1a1714', inner: pal.inner
+  });
+  hull.add(g);
+  // plank floor and thwarts
+  for (let z = -len * 0.32; z <= len * 0.34; z += 1.1) {
+    const f = hull.floorAt(z);
+    box(g, f.w * 1.7, 0.06, 1.0, '#7a5c3e', 0, f.y + 0.14, z);
+  }
+  for (const z of [-len * 0.3, -len * 0.05, len * 0.22]) {
+    const f = hull.floorAt(z);
+    box(g, f.w * 2.05, 0.08, 0.24, '#4a3220', 0, f.top - 0.1, z);
+  }
+  // a carved stem post rising from the bow, painted at the tip
+  const bs = hull.sec(0.97);
+  box(g, 0.1, 0.7, 0.14, pal.rim, 0, bs.top + 0.25, -len * 0.485, -0.35, 0, 0);
+  box(g, 0.11, 0.18, 0.15, pal.band, 0, bs.top + 0.55, -len * 0.5, -0.35, 0, 0);
+  const mid = hull.floorAt(0);
+  // the net, heaped amidships: dark green mesh with its float line of orange and white floats on top
+  const heap = new THREE.SphereGeometry(0.8, 9, 5); heap.scale(1.35, 0.42, 1.9);
+  part(g, heap, pick(r, ['#4f5d4c', '#5c5a48', '#3f4f48']), 0, mid.y + 0.32, -len * 0.08);
+  for (let i = 0; i < 9; i++) {
+    part(g, new THREE.SphereGeometry(0.15, 6, 4), i % 3 ? '#f0eee4' : '#e8782a', (r() - 0.5) * 1.6, mid.y + 0.62 + r() * 0.1, -len * 0.08 + (r() - 0.5) * 2.4);
+  }
+  // the catch: a plastic tub of silver ilish, and a bamboo basket
+  const tz = len * 0.12, tub = pick(r, ['#2f6fb6', '#c0392b', '#e8c84a', '#2f8f6f']);
+  cyl(g, 0.42, 0.34, 0.5, tub, 0.45, mid.y + 0.42, tz, 0, 0, 0, 10);
+  cyl(g, 0.4, 0.4, 0.05, '#c9d2da', 0.45, mid.y + 0.64, tz, 0, 0, 0, 10);
+  cyl(g, 0.34, 0.28, 0.42, '#b09060', -0.5, mid.y + 0.38, tz + 0.4, 0, 0, 0, 8);
+  // the shelter aft: a low half-tube of bamboo matting or blue tarpaulin
+  const shC = r() < 0.5 ? pick(r, ['#2f5f9a', '#3c7a8a', '#2a4f80']) : pick(r, ['#b59a62', '#a88a55', '#9a8050']);
+  const sl = len * (0.18 + r() * 0.06), sz = len * 0.27, sf = hull.floorAt(sz), rr = sf.w * 0.95;
+  const sg = new THREE.CylinderGeometry(rr, rr, sl, 12, 1, true, -Math.PI / 2, Math.PI);
+  sg.rotateX(-Math.PI / 2);
+  part(g, sg, shC, 0, sf.top - 0.08, sz, 0, 0, 0, VC2);
+  // engine and long-tail shaft at the stern
+  const ez = len * 0.42, ef = hull.floorAt(ez);
+  box(g, 0.55, 0.45, 0.7, '#3b3f44', 0, ef.y + 0.4, ez - 0.2);
+  cyl(g, 0.05, 0.05, 1.2, '#1b1b1b', 0.18, ef.y + 1.0, ez - 0.3, 0, 0, 0, 5);
+  cyl(g, 0.045, 0.045, 3.4, '#2b2b2b', 0, ef.top - 0.4, ez + 1.6, Math.PI / 2 + 0.3, 0, 0, 5);
+  // a bamboo pole forward with a flag (often the national flag, or a red or green rag), and the lantern hook
+  const pz = -len * 0.3, pf = hull.floorAt(pz), ph = 3.4 + r() * 0.8;
+  cyl(g, 0.045, 0.06, ph, '#b59a62', 0.35, pf.y + ph / 2, pz, 0, 0, 0, 5);
+  const flag = r();
+  if (flag < 0.45) {
+    box(g, 0.02, 0.5, 0.8, '#1f6f3a', 0.35, pf.y + ph - 0.25, pz + 0.42);
+    part(g, new THREE.CircleGeometry(0.14, 10), '#d62828', 0.365, pf.y + ph - 0.25, pz + 0.38, 0, Math.PI / 2, 0, VC2);
+  } else box(g, 0.02, 0.45, 0.75, flag < 0.75 ? '#d62828' : flag < 0.9 ? '#1f8a3a' : '#e8c84a', 0.35, pf.y + ph - 0.25, pz + 0.4);
+  // the hurricane lantern, hung from the shelter's front edge (lit at night by the fishing module)
+  const lampP = new THREE.Vector3(0.2, sf.top + rr * 0.2 - 0.1, sz - sl / 2 - 0.15);
+  // the crew: hauling over one side, sitting on the net, and one at the tiller
+  const side = opts.haul || (r() < 0.5 ? -1 : 1);
+  const nh = 2 + Math.floor(r() * 3);
+  for (let i = 0; i < nh; i++) {
+    const z = -len * 0.22 + i * 1.1, f = hull.floorAt(z);
+    person(g, r, side * f.w * 0.55, f.y + 0.12, z, false, side * -Math.PI / 2 + (r() - 0.5) * 0.4);
+  }
+  if (r() < 0.7) person(g, r, -side * 0.5, mid.y + 0.4, len * 0.02, true, r() * 6);
+  if (r() < 0.5) person(g, r, side * 0.3, sf.y + 0.15, sz, true, Math.PI + (r() - 0.5));
+  const hz = len * 0.38, hf = hull.floorAt(hz);
+  person(g, r, -0.2, hf.y + 0.12, hz, false, Math.PI * 0.05);
+  mergeStatic(g);
+  g.userData = { length: len, beam, kind: 'boat', type: 'ilish', lamps: [lampP], haulSide: side };
+  return g;
+}
+
+// ---------------- small fishing dingi ----------------
+// A small, plain rowing boat working near the bank: one man standing in the bow with a jhaki (cast net),
+// another rowing at the stern. The net is thrown every few seconds: it opens into a ring on the water and sinks.
+export function buildDingi(seed = 0) {
+  const r = rnd(seed + 523);
+  const g = new THREE.Group();
+  const len = 5.4 + r() * 1.8, beam = 1.35 + r() * 0.3;
+  const wood = pick(r, ['#5a3d24', '#4a3322', '#6b4a2e', '#3a2a1e']);
+  const band = r() < 0.5 ? wood : pick(r, ['#2f6db0', '#b8322b', '#1f8a5b', '#e0a020']);
+  const hull = loftHull({
+    len, beam, depth: 0.7, draft: 0.22, bowRise: 0.55, sternRise: 0.45, keelRise: 0.6,
+    bands: [{ d: 0.05, c: '#2a1e14' }, { d: 0.14, c: band }],
+    base: wood, bottom: '#1e1a17', inner: '#6b4a2e', N: 20
+  });
+  hull.add(g);
+  for (let z = -len * 0.25; z <= len * 0.25; z += 0.9) { const f = hull.floorAt(z); box(g, f.w * 1.6, 0.05, 0.8, '#8a6a48', 0, f.y + 0.1, z); }
+  const mid = hull.floorAt(0);
+  // a basket and a heap of spare net
+  cyl(g, 0.25, 0.2, 0.3, '#b09060', 0.25, mid.y + 0.25, 0.3, 0, 0, 0, 7);
+  const nh = new THREE.SphereGeometry(0.4, 7, 4); nh.scale(1, 0.4, 1.2);
+  part(g, nh, '#6a6e5c', -0.2, mid.y + 0.2, -0.3);
+  // the rower at the stern, and the lantern on the stern thwart
+  const sz = len * 0.3, sf = hull.floorAt(sz);
+  person(g, r, 0, sf.y + 0.1, sz, true, 0);
+  const lampP = new THREE.Vector3(-0.3, sf.top + 0.2, sz + 0.5);
+  // the thrower standing in the bow, turned toward the water on one side
+  const side = r() < 0.5 ? -1 : 1;
+  const bz = -len * 0.22, bf = hull.floorAt(bz);
+  person(g, r, side * 0.15, bf.y + 0.1, bz, false, side * -Math.PI / 2);
+  mergeStatic(g);
+  // the jhaki: gathered in his hands as a hanging cone, then thrown into a wide ring that sinks
+  const netMat = new THREE.MeshBasicMaterial({ color: '#c8c8b8', transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+  const held = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.1, 8, 1, true), netMat);
+  held.position.set(side * 0.55, bf.y + 0.75, bz);
+  held.userData.keep = true;
+  g.add(held);
+  const ringG = new THREE.RingGeometry(0.15, 1, 18, 1);
+  ringG.rotateX(-Math.PI / 2);
+  const ring = new THREE.Mesh(ringG, netMat);
+  ring.userData.keep = true;
+  ring.visible = false;
+  g.add(ring);
+  const ph = r() * 9;
+  g.userData = {
+    length: len, beam, kind: 'boat', type: 'dingi', lamps: [lampP],
+    anim: (t) => {
+      // a 9 second cycle: hold, throw (the ring opens out in a second), let it sink, haul it back
+      const k = (t + ph) % 9;
+      held.visible = k < 3.4 || k > 7.6;
+      ring.visible = k >= 3.4 && k < 7.6;
+      if (ring.visible) {
+        const open = Math.min(1, (k - 3.4) / 0.9), sink = Math.max(0, k - 4.6) / 3;
+        ring.scale.setScalar(0.4 + 2.6 * (1 - Math.pow(1 - open, 3)) * (1 - sink * 0.35));
+        ring.position.set(side * (1.6 + 2.6 * open), 0.06 - sink * 0.5, bz);
+        ring.position.y += (1 - open) * 1.2;
+      }
+    }
+  };
+  return g;
+}
+
+// ---------------- bhesal jal (lift net) ----------------
+// A square net hung from two crossed, bent bamboos at the tip of a long boom, worked from a bamboo platform
+// at the water's edge: the boom is lowered until the net lies under the water, then levered up with the fish.
+// Bank side is +x (the net reaches out toward -x). The boom pivots; userData.anim(t) works it.
+let liftTex = null;
+function netTexture() {
+  if (liftTex) return liftTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const x = c.getContext('2d');
+  x.strokeStyle = 'rgba(225,225,210,0.9)';
+  x.lineWidth = 2;
+  for (let i = 0; i <= 64; i += 8) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i, 64); x.stroke(); x.beginPath(); x.moveTo(0, i); x.lineTo(64, i); x.stroke(); }
+  liftTex = new THREE.CanvasTexture(c);
+  liftTex.wrapS = liftTex.wrapT = THREE.RepeatWrapping;
+  liftTex.repeat.set(6, 6);
+  return liftTex;
+}
+export function buildLiftNet(seed = 0) {
+  const r = rnd(seed + 617);
+  const g = new THREE.Group();
+  const bam = '#b59a62';
+  // the platform on stilts at the edge, with a little thatched shelter
+  for (const [x, z] of [[0, -1.2], [0, 1.2], [2.6, -1.2], [2.6, 1.2]]) cyl(g, 0.07, 0.07, 3.2, bam, x, 0.4, z, 0, 0, 0, 5);
+  box(g, 3, 0.1, 2.8, '#9a8050', 1.3, 1.6, 0);
+  if (r() < 0.6) {
+    for (const z of [-1.1, 1.1]) for (const x of [0.4, 2.4]) cyl(g, 0.05, 0.05, 1.6, bam, x, 2.4, z, 0, 0, 0, 4);
+    const roof = new THREE.ConeGeometry(2.2, 1.1, 4, 1, true); roof.rotateY(Math.PI / 4);
+    part(g, roof, '#a08a5a', 1.4, 3.7, 0, 0, 0, 0, VC2);
+  }
+  person(g, r, 0.4, 1.65, 0.6, r() < 0.5, -Math.PI / 2);
+  mergeStatic(g);
+  // the boom with its counterweight end on the platform, and the crossed bamboos holding the net
+  const L = 10 + r() * 4, S = 5 + r() * 2;
+  const boom = new THREE.Group();
+  cyl(boom, 0.07, 0.1, L + 3, bam, -(L - 3) / 2, 0, 0, 0, 0, Math.PI / 2, 5);
+  box(boom, 0.4, 0.4, 0.4, '#6a5a4a', 2.6, 0, 0);
+  const tip = new THREE.Group(), frame = new THREE.Group();
+  // two bamboos bent into arches from corner to corner, crossing at the top where the boom holds them
+  const H = S * 0.38;
+  for (const k of [-1, 1]) {
+    const c = new THREE.QuadraticBezierCurve3(new THREE.Vector3(-S / 2, 0, -k * S / 2), new THREE.Vector3(0, H * 2, 0), new THREE.Vector3(S / 2, 0, k * S / 2));
+    part(frame, new THREE.TubeGeometry(c, 12, 0.05, 4), bam);
+  }
+  frame.position.y = -H;
+  tip.add(frame);
+  // the net, tied at the four corners and sagging in the middle
+  const ng = new THREE.PlaneGeometry(S, S, 6, 6);
+  const p = ng.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i) / (S / 2), y = p.getY(i) / (S / 2); p.setZ(i, -(1 - x * x) * (1 - y * y) * S * 0.18 - (1 - (1 - x * x) * (1 - y * y)) * 0.02); }
+  ng.rotateX(-Math.PI / 2);
+  const net = new THREE.Mesh(ng, new THREE.MeshBasicMaterial({ map: netTexture(), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide, color: '#d8d4c4' }));
+  frame.add(net);
+  tip.position.x = -L;
+  boom.add(tip);
+  mergeStatic(tip);
+  boom.position.set(1.4, 2.2, 0);
+  boom.userData.keep = true;
+  tip.userData.keep = true;
+  g.add(boom);
+  const ph = r() * 30, per = 24 + r() * 12;
+  g.userData = {
+    kind: 'liftnet', reach: L,
+    anim: (t) => {
+      // down in the water most of the time, then levered up, held a moment to shake out the fish, and lowered
+      const k = (t + ph) % per, up = k < 4 ? k / 4 : k < 8 ? 1 : k < 12 ? 1 - (k - 8) / 4 : 0;
+      const e = up * up * (3 - 2 * up);
+      boom.rotation.z = 0.05 - e * 0.27;          // the net down under the water, then raised clear of it
+      tip.rotation.z = -boom.rotation.z;          // the net hangs level from the tip
+    }
+  };
   return g;
 }

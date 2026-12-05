@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildBulkhead, buildNouka, buildTrawler, buildCoaster, buildDredger } from './smallcraft.js';
+import { buildBulkhead, buildNouka, buildTrawler, buildCoaster, buildDredger, buildIlishBoat, buildDingi } from './smallcraft.js';
 import { rng } from '../world/river.js';
 import { mergeStatic } from '../world/merge.js';
 import { pontoonPush } from './solids.js';
@@ -13,14 +13,16 @@ export class Traffic {
     this.list = [];
     this.r = rng(99);
     this.seed = 0;
+    this.fishSeed = (Math.random() * 1e5) | 0;   // the fishing boats look different every trip
   }
 
   make(kind, opts = {}) {
     const seed = this.seed++;
     const m = opts.type === 'coaster' ? buildCoaster(seed) : opts.type === 'dredger' ? buildDredger(seed)
+      : opts.type === 'ilish' ? buildIlishBoat(seed + this.fishSeed) : opts.type === 'dingi' ? buildDingi(seed + this.fishSeed)
       : kind === 'bulk' ? buildBulkhead(52 + this.r() * 20, seed) : kind === 'trawler' ? buildTrawler(seed)
       : opts.ferry ? buildNouka(seed, { roof: false, pax: 2 + Math.floor(this.r() * 5) })
-      : opts.fisher ? buildNouka(seed, { roof: false, net: true }) : buildNouka(seed);
+      : buildNouka(seed);
     m.traverse((o) => { if (o.isMesh) { o.castShadow = this.shadows; o.receiveShadow = this.shadows; } });
     return mergeStatic(m);
   }
@@ -34,8 +36,8 @@ export class Traffic {
       dir: opts.dir ?? (kind === 'bulk' ? (r() < 0.65 ? -1 : 1) : r() < 0.5 ? -1 : 1),
       v: opts.v ?? (kind === 'bulk' ? 3.5 + r() * 3 : kind === 'trawler' ? 6 + r() * 3 : 1 + r() * 1.5),
       off: opts.off ?? (r() - 0.5) * (half * 1.4),
-      cross: opts.ferry ? (r() < 0.5 ? -1 : 1) : opts.fisher ? 0 : kind === 'boat' && r() < 0.4 ? (r() < 0.5 ? -1 : 1) : 0,
-      ferry: !!opts.ferry, fisher: !!opts.fisher, type: opts.type, moored: !!opts.moored,
+      cross: opts.cross ?? (opts.ferry ? (r() < 0.5 ? -1 : 1) : kind === 'boat' && r() < 0.4 ? (r() < 0.5 ? -1 : 1) : 0),
+      ferry: !!opts.ferry, fishOwned: !!opts.fishOwned, type: opts.type, moored: !!opts.moored,
       horned: false, headOn: !!opts.headOn, hitCD: 0, phase: r() * 6, washT: 0
     };
     // never start on (or right next to) a sandbank
@@ -75,7 +77,7 @@ export class Traffic {
     let nc = 0, nd = 0, close = false;
     for (const v of this.list) {
       if (v.type === 'coaster') nc++; else if (v.type === 'dredger') nd++;
-      if (v.type && Math.abs(v.s - ns) < 400) close = true;
+      if ((v.type === 'coaster' || v.type === 'dredger') && Math.abs(v.s - ns) < 400) close = true;
     }
     if (close) return;
     if (nc < 2 && this.coasterT <= 0 && ns > m0 && ns < m1 - 200) { this.spawnCoaster(ns); this.coasterT = 20 + this.r() * 25; }
@@ -108,12 +110,6 @@ export class Traffic {
     if (half < 150) return null;
     const off = (this.r() < 0.5 ? -1 : 1) * (half - 45 - this.r() * 50);
     return this.spawn('bulk', s, { type: 'dredger', v: 0, off, moored: true, dir: -1 });
-  }
-
-  spawnFisher(s) {
-    const half = this.river.width(s) / 2;
-    const off = (this.r() < 0.5 ? -1 : 1) * (half - 50 - this.r() * 60);
-    return this.spawn('boat', s, { fisher: true, off, v: 0.15 + this.r() * 0.2 });
   }
 
   remove(v) {
@@ -152,7 +148,9 @@ export class Traffic {
   place(v, t) {
     const river = this.river;
     const x = river.center(v.s) + v.off;
-    const h = river.dir(v.s) + (v.dir < 0 ? Math.PI : 0) + (v.cross ? v.cross * 1.2 : 0) + (v.yaw || 0)
+    // a fishing boat lying at the end of its net, or casting, keeps its own heading across the stream
+    const h = v.fixH !== undefined ? river.dir(v.s) + v.fixH + Math.sin(t * 0.07 + v.phase) * 0.08
+      : river.dir(v.s) + (v.dir < 0 ? Math.PI : 0) + (v.cross ? v.cross * 1.2 : 0) + (v.yaw || 0)
       + (v.moored ? Math.sin(t * 0.05 + v.phase) * 0.06 : 0);
     v.x = x;
     v.heading = h;
@@ -165,6 +163,9 @@ export class Traffic {
 
   update(dt, t, player, waveAmp) {
     const river = this.river;
+    // the fishing boats and their nets (ships/fishing.js) are laid out and drift first
+    this.fishing?.update(dt, t, player);
+    const nets = this.fishing?.nets || [];
     // the player's launch, as points across the river (lat = offset from the centre line)
     // (at speed the player must use the horn; when manoeuvring slowly, everyone gives way)
     // A launch backing out or swinging round sweeps across the channel, so where she will be in the next
@@ -182,7 +183,7 @@ export class Traffic {
       v.hitCD = Math.max(0, v.hitCD - dt);
       if (v.moored) {
         v.latV = 0; v.targetOff = v.off;
-        if (v.s < player.s - 700 || v.s > player.s + 2200) v.dead = true;
+        if (!v.fishOwned && (v.s < player.s - 700 || v.s > player.s + 2200)) v.dead = true;
         continue;
       }
       if (v.reactT > 0) { v.reactT -= dt; if (v.reactT <= 0 && v.pendingOff !== undefined) { v.targetOff = v.pendingOff; v.pendingOff = undefined; } }
@@ -208,6 +209,15 @@ export class Traffic {
       if (v.headOn && !v.horned) {
         const pOff = player.x - river.center(player.s);
         if (v.s - player.s > 160) v.targetOff += (pOff - v.targetOff) * Math.min(1, dt * 0.6);
+      }
+      // go round the end of a fishing net lying ahead across the line, by the nearer end with room
+      for (const n of nets) {
+        const ahead = (n.s0 - v.s) * v.dir;
+        if (ahead < -10 || ahead > 120 + v.v * 10) continue;
+        const m = v.beam / 2 + 10;
+        if (v.targetOff < n.lo - m || v.targetOff > n.hi + m) continue;
+        const a = n.lo - m - 4, b = n.hi + m + 4, lim = river.width(v.s) / 2 - v.beam - 12;
+        v.targetOff = (Math.abs(v.off - a) < Math.abs(v.off - b) && a > -lim) || b > lim ? a : b;
       }
       const want0 = v.targetOff;
       v.targetOff = Math.max(-half, Math.min(half, v.targetOff));
@@ -266,12 +276,6 @@ export class Traffic {
       // keep the river busy around the player
       if (v.s < player.s - 700 || v.s > player.s + 2200) v.dead = true;
     }
-    // fishing boats with their nets out near the banks of the Meghna, laid out ahead of the player
-    const L = river.L;
-    if (player.s > L * 0.35 && player.s < L - 900 && this.list.filter((v) => v.fisher).length < 6) {
-      const ns = player.s + 900 + this.r() * 1200;
-      if (ns > L * 0.55 && ns < L - 400) this.spawnFisher(ns);
-    }
     this.keepBigRiver(player, dt);
     this.separate();
     for (const v of this.list) this.place(v, t);
@@ -279,9 +283,8 @@ export class Traffic {
       if (!v.dead) continue;
       const kind = v.kind === 'trawler' ? 'trawler' : v.kind;
       this.remove(v);
-      if (v.ferry) continue;   // the ferries stay at Sadarghat
+      if (v.ferry || v.fishOwned) continue;   // the ferries stay at Sadarghat; the fishing module keeps its own
       const ns = player.s + 1200 + this.r() * 900;
-      if (v.fisher) { if (ns > river.L * 0.5 && ns < river.L - 400) this.spawnFisher(ns); continue; }
       if (v.type) continue;   // replaced by keepBigRiver
       if (player.s < river.L - 500) this.spawn(kind, ns);
     }
@@ -463,7 +466,8 @@ export class RivalAI {
     for (const { v, ds } of ahead0) {
       const clear = v.beam / 2 + b.beam / 2 + 14;
       // a vessel moving aside occupies everything between where it is and where it is going
-      const lo = Math.min(v.off, v.targetOff ?? v.off), hi = Math.max(v.off, v.targetOff ?? v.off);
+      // (a fishing boat's net counts as part of it: she goes round the end, not through the floats)
+      const lo = Math.min(v.off, v.targetOff ?? v.off, v.net ? v.net.lo : Infinity), hi = Math.max(v.off, v.targetOff ?? v.off, v.net ? v.net.hi : -Infinity);
       const vOff = (lo + hi) / 2;
       if (laneOff > lo - clear && laneOff < hi + clear) {} else continue;
       // sound the horn at vessels close ahead: they move aside, as they do for the player
