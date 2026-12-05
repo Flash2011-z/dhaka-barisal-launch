@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeStatic, fixNormals } from '../world/merge.js';
 import { mat } from '../world/mats.js';
 import { buildCrowd } from '../world/people.js';
+import { ledMaterial, navLights, searchBeam, lamp } from './nightLights.js';
 
 // Builds a Bangladeshi river launch (multi-deck passenger vessel) from a spec in data/launches.js.
 // Modelled on photos of the Dhaka–Chandpur and Dhaka–Barisal launches at Sadarghat:
@@ -14,6 +15,7 @@ import { buildCrowd } from '../world/people.js';
 // Model space: bow points to -z, starboard is +x, waterline at y = 0 when empty.
 
 const DECK_H = 2.8;
+const FWD = new THREE.Vector3(0, 0, -1), AIM = new THREE.Vector3();
 const MAIN_DECK_Y = 2.35;   // low freeboard, as on the real launches: the first deck is not far above the water
 const CLOTHES = ['#d94f4f', '#4f8fd9', '#e0c050', '#6fbf73', '#c47bd1', '#f2f0e8', '#e58a3a', '#2f2f3a', '#9b2d5a', '#3a7d7a'];
 const SKIN = ['#8d5a3b', '#6e4428', '#a8714a', '#5b3a24'];
@@ -292,7 +294,12 @@ function deckSide(spec, kind, len, crowd, seed) {
     for (let m = 0.8; m + 2.4 < len; m += bay) {
       const ox = m * pxm, ow = 2.5 * pxm, oy = 20, oh = 74;
       x.fillStyle = '#2a2a2c'; x.fillRect(ox, oy, ow, oh);
-      ex.globalAlpha = 0.35; ex.fillStyle = '#ffb860'; ex.fillRect(ox, oy, ow, oh); ex.globalAlpha = 1;
+      // the open lower deck under white tube lights: brightest under the ceiling, here and there a warm bulb
+      const lg = ex.createLinearGradient(0, oy, 0, oy + oh);
+      const lc = r() < 0.25 ? '255,190,110' : '225,238,255';
+      lg.addColorStop(0, `rgba(${lc},0.75)`); lg.addColorStop(0.35, `rgba(${lc},0.4)`); lg.addColorStop(1, `rgba(${lc},0.12)`);
+      ex.fillStyle = lg; ex.fillRect(ox, oy, ow, oh);
+      ex.fillStyle = '#ffffff'; ex.fillRect(ox + ow * 0.2, oy + 2, ow * 0.6, 2);      // the tube light
       const n = Math.floor(rp() * 3 * (0.2 + crowd));
       for (let k = 0; k < n; k++) person(x, ox + 4 + rp() * (ow - 8), oy + oh, 40 + rp() * 14, rp);
       x.fillStyle = 'rgba(210,210,200,0.85)';
@@ -318,8 +325,29 @@ function deckSide(spec, kind, len, crowd, seed) {
       x.fillStyle = door ? '#4e3220' : '#2c4f40';
       x.fillRect(ox + ow * 0.28, oy + ar * 0.9, ow * 0.44, oh - ar * 0.9 - 2);
       if (!door) { x.fillStyle = 'rgba(255,255,255,0.1)'; x.fillRect(ox + ow * 0.28, oy + ar * 0.9, ow * 0.44, 5); }
-      if (r() < 0.7) { ex.globalAlpha = 0.75; ex.fillStyle = r() < 0.6 ? '#ffd890' : '#fff4dc'; ex.fillRect(ox + ow * 0.28, oy + ar * 0.9, ow * 0.44, oh - ar * 0.9 - 2); ex.globalAlpha = 1; }
-      ex.fillStyle = '#ffffff'; ex.fillRect(ox + ar - 2, oy + 6, 4, 3);       // ceiling lamp
+      // the walkway is lit by a lamp in the ceiling of each arch: a soft wash, brightest at the top
+      ex.save();
+      ex.beginPath(); ex.moveTo(ox, oy + oh); ex.lineTo(ox, oy + ar); ex.arc(ox + ar, oy + ar, ar, Math.PI, 0); ex.lineTo(ox + ow, oy + oh); ex.closePath(); ex.clip();
+      const wg = ex.createRadialGradient(ox + ow / 2, oy + 8, 2, ox + ow / 2, oy + 8, oh * 0.95);
+      wg.addColorStop(0, 'rgba(235,244,255,0.55)'); wg.addColorStop(0.5, 'rgba(235,244,255,0.16)'); wg.addColorStop(1, 'rgba(235,244,255,0.04)');
+      ex.fillStyle = wg; ex.fillRect(ox, oy, ow, oh);
+      ex.restore();
+      // the cabin door or window: white tube light, a warm bulb, or curtains drawn with the light off
+      const dx = ox + ow * 0.28, dy = oy + ar * 0.9, dw = ow * 0.44, dh = oh - ar * 0.9 - 2;
+      const lit = r();
+      if (lit < 0.75) {
+        const col = lit < 0.4 ? '238,246,255' : lit < 0.62 ? '255,214,140' : '255,240,210';
+        const dg = ex.createLinearGradient(0, dy, 0, dy + dh);
+        dg.addColorStop(0, `rgba(${col},0.95)`); dg.addColorStop(0.6, `rgba(${col},0.7)`); dg.addColorStop(1, `rgba(${col},0.3)`);
+        ex.fillStyle = dg; ex.fillRect(dx, dy, dw, dh);
+        if (!door) {
+          // curtains at the sides, glowing faintly with the light behind them
+          const cc = ['#8c3b4a', '#4a6aa0', '#b8865a', '#6d8f5a'][Math.floor(r() * 4)];
+          x.fillStyle = cc; x.fillRect(dx, dy, dw * 0.22, dh); x.fillRect(dx + dw * 0.78, dy, dw * 0.22, dh);
+          ex.fillStyle = 'rgba(0,0,0,0.55)'; ex.fillRect(dx, dy, dw * 0.22, dh); ex.fillRect(dx + dw * 0.78, dy, dw * 0.22, dh);
+        }
+      } else if (lit < 0.85) { ex.fillStyle = 'rgba(120,150,220,0.25)'; ex.fillRect(dx, dy, dw, dh); }   // a TV's glow
+      ex.fillStyle = '#ffffff'; ex.fillRect(ox + ow / 2 - 4, oy + 5, 8, 2);       // the tube light in the arch
       // people at the railing
       const n = Math.floor(rp() * 2.4 * crowd);
       for (let k = 0; k < n; k++) person(x, ox + 5 + rp() * (ow - 10), oy + oh, 44 + rp() * 12, rp);
@@ -556,8 +584,13 @@ function ledBoard(spec) {
   x.strokeStyle = b.frame; x.lineWidth = 10; x.strokeRect(5, 5, 1014, 118);
   x.font = 'bold 80px "Hind Siliguri", Arial, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
   x.fillStyle = b.fg; x.fillText(spec.boardText || `এম.ভি ${spec.bn}`, 512, 68, 970);
-  const t = tex(c);
-  return new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: '#ffffff', emissiveIntensity: 0.25, roughness: 0.5 });
+  // at night only the LED letters light up (and the board's face a little), not the whole board
+  const e = canvas(1024, 128), ex = e.getContext('2d');
+  ex.fillStyle = '#000'; ex.fillRect(0, 0, 1024, 128);
+  ex.globalAlpha = 0.12; ex.fillStyle = b.bg; ex.fillRect(0, 0, 1024, 128); ex.globalAlpha = 1;
+  ex.font = x.font; ex.textAlign = 'center'; ex.textBaseline = 'middle';
+  ex.fillStyle = b.fg; ex.fillText(spec.boardText || `এম.ভি ${spec.bn}`, 512, 68, 970);
+  return new THREE.MeshStandardMaterial({ map: tex(c), emissiveMap: tex(e), emissive: '#ffffff', emissiveIntensity: 0, roughness: 0.5 });
 }
 
 // a box with a rounded (half-cylinder) front at -z. Materials: [side, front, top, bottom]
@@ -585,15 +618,6 @@ const LED_PALETTES = [
   ['#ff30c0', '#30f0ff', '#ff30c0', '#ffffff'],                          // magenta and cyan
   ['#ffd060', '#ffffff', '#ffb030', '#ffffff']                           // warm white and gold
 ];
-function ledTexture(pal) {
-  const c = canvas(pal.length * 16, 2), x = c.getContext('2d');
-  pal.forEach((col, i) => { x.fillStyle = col; x.fillRect(i * 16, 0, 12, 2); x.fillStyle = '#000'; x.fillRect(i * 16 + 12, 0, 4, 2); });
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = THREE.RepeatWrapping;
-  t.magFilter = THREE.NearestFilter;
-  return t;
-}
 // a thin tube around a rounded deck outline: down one side, round the front, back along the other
 function ledStrip(halfW, zCentre, zAft, y, matl, segLen) {
   const pts = [];
@@ -608,9 +632,9 @@ function ledStrip(halfW, zCentre, zAft, y, matl, segLen) {
   const curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal');
   const len = curve.getLength();
   const geo = new THREE.TubeGeometry(curve, Math.ceil(len / 0.6), 0.07, 3, false);
-  // the texture repeats once per pattern length along the strip
+  // u runs in metres along the strip (the LED shader spaces the bulbs and the colours by it)
   const uv = geo.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * len / segLen);
+  for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * len);
   const m = new THREE.Mesh(geo, matl);
   m.castShadow = false;
   return m;
@@ -731,31 +755,56 @@ function latticeTex(col) {
 
 // the cabin wall behind the walkway: doors and windows, one tile per 4 m; windows glow at night
 const cabinCache = new Map();
+const CAB_TILE = 16;      // metres of cabin wall in one texture tile (four bays, each lit differently)
 function cabinTex(glow) {
   if (cabinCache.has(glow)) return cabinCache.get(glow);
-  const c = canvas(256, 140), x = c.getContext('2d');
-  const e = canvas(256, 140), ex = e.getContext('2d');
+  const W = 1024;
+  const c = canvas(W, 140), x = c.getContext('2d');
+  const e = canvas(W, 140), ex = e.getContext('2d');
   const m = 256 / 4;      // pixels per metre (the wall is 2.2 m tall)
-  x.fillStyle = '#a49c8e'; x.fillRect(0, 0, 256, 140);
-  ex.fillStyle = '#000'; ex.fillRect(0, 0, 256, 140);
-  x.fillStyle = '#7d766a'; x.fillRect(0, 128, 256, 12);      // skirting
-  // a door
-  x.fillStyle = '#6a4024'; x.fillRect(0.4 * m, 12, 0.85 * m, 128);
-  x.fillStyle = '#4e2f1a'; x.fillRect(0.4 * m + 4, 18, 0.85 * m - 8, 2); x.fillRect(0.4 * m + 4, 70, 0.85 * m - 8, 2);
-  x.fillStyle = '#d8b25a'; x.fillRect(0.4 * m + 0.85 * m - 10, 76, 4, 4);
-  // two windows with curtains, lit from inside
-  for (const wx of [1.7, 2.85]) {
-    x.fillStyle = '#cfc8b8'; x.fillRect(wx * m - 3, 30, 0.9 * m + 6, 56);
-    x.fillStyle = '#2d4a44'; x.fillRect(wx * m, 33, 0.9 * m, 50);
-    x.fillStyle = '#c9a77a'; x.fillRect(wx * m, 33, 10, 50); x.fillRect(wx * m + 0.9 * m - 10, 33, 10, 50);
-    ex.fillStyle = glow; ex.fillRect(wx * m + 10, 33, 0.9 * m - 20, 50);
+  const r = rnd(glow.length * 17 + 3);
+  x.fillStyle = '#a49c8e'; x.fillRect(0, 0, W, 140);
+  ex.fillStyle = '#000'; ex.fillRect(0, 0, W, 140);
+  x.fillStyle = '#7d766a'; x.fillRect(0, 128, W, 12);      // skirting
+  // the light inside a cabin at night: white tube lights in most, warm bulbs in some, a few with the
+  // curtains drawn and the light off (people asleep); each lit window brightest near the top, under the tube
+  const lights = ['#eaf4ff', '#f4f8ff', glow, glow, '#ffc27a', '#dff0ff'];
+  const curtains = ['#c9a77a', '#8c3b4a', '#4a6aa0', '#b8865a', '#6d8f5a', '#c9a77a'];
+  for (let bay = 0; bay < 4; bay++) {
+    const o = bay * 4 * m;
+    // a door
+    x.fillStyle = r() < 0.5 ? '#6a4024' : '#5a3a28'; x.fillRect(o + 0.4 * m, 12, 0.85 * m, 128);
+    x.fillStyle = '#4e2f1a'; x.fillRect(o + 0.4 * m + 4, 18, 0.85 * m - 8, 2); x.fillRect(o + 0.4 * m + 4, 70, 0.85 * m - 8, 2);
+    x.fillStyle = '#d8b25a'; x.fillRect(o + 0.4 * m + 0.85 * m - 10, 76, 4, 4);
+    // two windows with curtains
+    for (const wx of [1.7, 2.85]) {
+      const px = o + wx * m, ww = 0.9 * m;
+      const dark = r() < 0.18, col = lights[Math.floor(r() * lights.length)], cur = curtains[Math.floor(r() * curtains.length)];
+      const open = 8 + r() * 14;
+      x.fillStyle = '#cfc8b8'; x.fillRect(px - 3, 30, ww + 6, 56);
+      x.fillStyle = '#2d4a44'; x.fillRect(px, 33, ww, 50);
+      x.fillStyle = cur; x.fillRect(px, 33, open, 50); x.fillRect(px + ww - open, 33, open, 50);
+      if (dark) {
+        x.fillStyle = cur; x.fillRect(px, 33, ww, 50);                     // curtains drawn
+        ex.globalAlpha = 0.12; ex.fillStyle = col; ex.fillRect(px, 33, ww, 50); ex.globalAlpha = 1;
+        continue;
+      }
+      const g = ex.createLinearGradient(0, 33, 0, 83);
+      g.addColorStop(0, col); g.addColorStop(0.5, col); g.addColorStop(1, 'rgba(0,0,0,1)');
+      ex.fillStyle = g; ex.fillRect(px + open, 33, ww - 2 * open, 50);
+      // the curtains glow a little with the light behind them
+      ex.globalAlpha = 0.35; ex.fillStyle = cur; ex.fillRect(px, 33, open, 50); ex.fillRect(px + ww - open, 33, open, 50); ex.globalAlpha = 1;
+      // the tube light itself, seen through the glass
+      ex.fillStyle = '#ffffff'; ex.fillRect(px + open + 2, 36, ww - 2 * open - 4, 3);
+    }
+    // a wall lamp by the door, now and then a coloured one
+    const lc = r() < 0.3 ? ['#7dff9a', '#ff7ad0', '#7ad8ff'][Math.floor(r() * 3)] : '#fff4d0';
+    x.fillStyle = '#fff8e0'; x.fillRect(o + 1.45 * m, 22, 6, 6);
+    ex.fillStyle = lc; ex.fillRect(o + 1.45 * m - 2, 20, 10, 10);
   }
-  // a wall lamp
-  x.fillStyle = '#fff8e0'; x.fillRect(1.45 * m, 22, 6, 6);
-  ex.fillStyle = '#fff4d0'; ex.fillRect(1.45 * m - 2, 20, 10, 10);
-  const r = { map: tex(c, true), emissive: tex(e, true) };
-  cabinCache.set(glow, r);
-  return r;
+  const res = { map: tex(c, true), emissive: tex(e, true) };
+  cabinCache.set(glow, res);
+  return res;
 }
 
 // a row of ceiling lamps along the walkway, one every 2.5 m
@@ -767,6 +816,10 @@ function lampTex() {
   x.fillStyle = '#8d887e'; x.fillRect(0, 0, 32, 64);
   ex.fillStyle = '#000'; ex.fillRect(0, 0, 32, 64);
   x.fillStyle = '#fffbe8'; x.fillRect(11, 26, 10, 12);
+  // the lamp lights up the ceiling round it, so the walkways read as lit at night
+  const g = ex.createRadialGradient(16, 32, 2, 16, 32, 30);
+  g.addColorStop(0, 'rgba(255,246,225,0.6)'); g.addColorStop(0.5, 'rgba(255,246,225,0.18)'); g.addColorStop(1, 'rgba(255,246,225,0.04)');
+  ex.fillStyle = g; ex.fillRect(0, 0, 32, 64);
   ex.fillStyle = '#fff3cf'; ex.fillRect(10, 25, 12, 14);
   const t = tex(c, true), te = tex(e, true);
   t.wrapT = te.wrapT = THREE.RepeatWrapping;
@@ -911,8 +964,8 @@ function buildDecks3D(spec, body, ctx) {
     const wi = w - 2 * REC, foreI = fore + (i === 0 ? REC : REC + 1.8);
     const lenI = aft - 0.3 - foreI;
     const inner = roundedBlock(wi, Hf, lenI, y, foreI, [cabM, cabM, underM, floorM]);
-    scaleU(inner.children[0].geometry, Math.max(0.1, lenI - wi / 2) / 4);
-    scaleU(inner.children[1].geometry, Math.PI * wi / 2 / 4);
+    scaleU(inner.children[0].geometry, Math.max(0.1, lenI - wi / 2) / CAB_TILE);
+    scaleU(inner.children[1].geometry, Math.PI * wi / 2 / CAB_TILE);
     body.add(inner);
     if (i === 0) {
       // the main deck's front is closed: a white wall
@@ -1010,8 +1063,7 @@ export function buildLaunch(spec, opts = {}) {
   const emissiveMats = [];
   const seed = spec.id.split('').reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7);
   const ledPal = LED_PALETTES[Math.abs(seed) % LED_PALETTES.length];
-  const ledTex = ledTexture(ledPal);
-  const ledM = new THREE.MeshBasicMaterial({ map: ledTex, color: '#000000', fog: false, toneMapped: false });
+  const ledM = ledMaterial(ledPal, Math.abs(seed >> 3) % 4);
   ledM.visible = false;
   const ledSeg = ledPal.length * 0.5;
   const leds = [];
@@ -1171,6 +1223,13 @@ export function buildLaunch(spec, opts = {}) {
   spot.position.set(0, topY + 2.75, whFore + 0.8);
   spot.target.position.set(0, 0, whFore - 260);
   if (opts.searchlight) body.add(spot, spot.target);
+  // the beam itself, seen in the haze, and a glare round the lamp
+  const beam = opts.searchlight ? searchBeam(170) : null;
+  const aimBeam = () => beam.quaternion.setFromUnitVectors(FWD, AIM.copy(spot.target.position).sub(spot.position).normalize());
+  if (beam) { beam.position.copy(spot.position); aimBeam(); body.add(beam); }
+  const glare = lamp('#fff1d0', 4.5);
+  glare.position.set(0, topY + 2.75, whFore + 0.35);
+  body.add(glare);
 
   // mast with a radar bar and the Bangladesh flag
   const mastZ = whFore + whL - 1;
@@ -1187,6 +1246,7 @@ export function buildLaunch(spec, opts = {}) {
   flag.position.set(0, topY + 6.8, mastZ + 0.95);
   flag.rotation.y = Math.PI / 2;
   body.add(flag);
+  const nav = navLights(body, { whW, whL, whFore, topY, mastZ, mastTop: topY + 7.4, hl, deckY: MAIN_DECK_Y + DECK_H });
   // small exhaust stacks at the stern
   const stacks = [];
   for (const sx of [-1, 1]) {
@@ -1264,12 +1324,30 @@ export function buildLaunch(spec, opts = {}) {
   // the LED strips stay separate (not merged), so they can be switched on and off as one
   for (const l of leds) body.add(l);
 
-  let lastCrowd = -1;
+  let lastCrowd = -1, sweepT = (seed & 255) / 10;
   group.userData = {
     spec, body, length: spec.len, beam: B, emissiveMats, topY, spot, searchMat: sl.material, stacks,
+    // the searchlight's visible beam: i = how bright (0..1), mist = how hazy the air is
+    setBeam(i, mist) {
+      if (!beam) return;
+      beam.visible = i > 0.01;
+      beam.material.uniforms.uI.value = i * (0.2 + 0.3 * mist);
+      glare.material.opacity = i * 0.9;
+    },
+    // where the lit decks are, for the reflections of the lights in the water (local box, colours)
+    lightBox: { zf: -hl * (spec.fore ?? 0.78), za: hl - 1.4, hb: B / 2, decks: spec.decks, top: topY + 2.5,
+      cols: [new THREE.Color(ledPal[0]), new THREE.Color(ledPal[1 % ledPal.length]), new THREE.Color(spec.glow || '#ffd890')] },
+    night: 0,
     // chase the LED colours along the strips
     tick(dt) {
-      if (ledM.visible) ledTex.offset.x -= dt * 0.8;
+      ledM.uniforms.uTime.value += dt;
+      // the captain sweeps the searchlight slowly from side to side, looking for the channel markers
+      if (beam) {
+        sweepT += dt;
+        const yaw = Math.sin(sweepT * 0.21) * 0.16 + Math.sin(sweepT * 0.53) * 0.05;
+        spot.target.position.set(Math.sin(yaw) * 260, 0, whFore + 0.8 - Math.cos(yaw) * 260);
+        aimBeam();
+      }
       if (d3) for (const t of d3.scroll) t.offset.x += dt * 0.12;     // the scrolling LED sign
     },
     bridgeZ: -(whFore + whL / 2),      // how far ahead of the centre the wheelhouse is (for the wheelhouse camera)
@@ -1298,7 +1376,9 @@ export function buildLaunch(spec, opts = {}) {
       emissiveMats.forEach((m) => { if (m.map && m.emissiveMap === m.map) m.emissiveIntensity = 0.25 + n * 1.4; });
       spot.intensity = opts.searchlight ? n * 9000 : 0;
       ledM.visible = n > 0.08;
-      ledM.color.setScalar(Math.min(1, n * 1.4) * 2.2);
+      ledM.uniforms.uOn.value = Math.min(1, n * 1.4) * 1.25;
+      nav.set(n);
+      group.userData.night = n;
     }
   };
   group.userData.setLoad(opts.load ?? 0.5);

@@ -6,7 +6,7 @@ import { Input } from '../core/input.js';
 import { LAUNCHES, launchById } from '../data/launches.js';
 import { ROUTES, LEGS, RIVER_MIN_PER_SEC, GHAT_MIN_PER_SEC } from '../data/routes.js';
 import { River } from '../world/river.js';
-import { buildWater, Wake, WaterMirror } from '../world/water.js';
+import { buildWater, Wake, WaterMirror, launchLights } from '../world/water.js';
 import { Smoke } from '../world/smoke.js';
 import { buildHullFoam, Spray } from '../world/hullFoam.js';
 import { buildLandmarks } from '../world/landmarks.js';
@@ -186,6 +186,7 @@ export class Game {
         // copy without the source's userData (it holds functions and objects that must not be copied)
         const src = this.mooredSrc[i % extras.length], ud = src.userData;
         src.userData = {}; m = src.clone(); src.userData = ud;
+        m.userData.lightSrc = src;    // shares its lights (materials), so the water reflects them the same way
       }
       const edge = this.ghatPoint(this.fromGhat, this.fromS, s, 0);
       const h = side > 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -1315,6 +1316,7 @@ export class Game {
     for (const [b, m, berthS] of [[p, this.pMesh, 40], [this.rival, this.rMesh, 150]]) {
       const away = clamp((b.s - berthS - 60) / 120, 0, 1) * clamp((this.dockBerth.s - b.s) / 150, 0, 1);
       m.userData.spot.intensity = n * 7000 * away;
+      m.userData.setBeam?.(n * away, wx.mist);
       m.userData.searchMat.emissiveIntensity = n * (0.3 + 0.9 * away);
       if (b === p) {
         // the water lights up where the searchlight falls
@@ -1325,6 +1327,7 @@ export class Game {
         wu.uSpotI.value = n * away;
       }
     }
+    if (n > 0.05) launchLights(this.water, [this.pMesh, this.rMesh, ...this.moored], cam.position);
     if (this.bloom) {
       this.bloom.threshold = THREE.MathUtils.lerp(4, 0.85, n);
       this.bloom.strength = THREE.MathUtils.lerp(0.06, 0.85, n);
