@@ -445,7 +445,25 @@ export class RivalAI {
     // pace: race hard, ease off when far ahead so the player has a chance
     const lead = b.s - player.s;
     b.throttle = this.blocked ? 1 : lead > 380 ? 2 : 3;
-    this.speedMul = lead < -150 ? 1.05 : 1;
+    // the player's launch close under her bow (just out of the berth, or swinging across): ease off,
+    // and go astern if she would hit it. She keeps a safe stopping distance like a real master.
+    {
+      const fx = Math.sin(b.heading), fs = Math.cos(b.heading);
+      const dx = player.x - b.x, ds = player.s - b.s;
+      const along = dx * fx + ds * fs, across = Math.abs(dx * fs - ds * fx);
+      // how wide the player looks from here (she may lie across our course)
+      const rel = player.heading - b.heading;
+      const halfW = Math.abs(Math.sin(rel)) * player.len / 2 + Math.abs(Math.cos(rel)) * player.beam / 2;
+      const gap = along - b.len / 2 - (Math.abs(Math.cos(rel)) * player.len / 2 + Math.abs(Math.sin(rel)) * player.beam / 2);
+      const closing = b.v - player.v * Math.cos(rel);
+      this.yielding = false;
+      if (along > 0 && across < halfW + b.beam / 2 + 8 && gap < 40 + Math.max(0, closing) * 8) {
+        this.yielding = true;
+        b.throttle = closing > 0.5 && gap < 15 + closing * 5 ? -1 : closing > 0 ? 0 : Math.min(b.throttle, 1);
+      }
+    }
+    // a crew that waited at the ghat for you to pass pushes her engines harder to catch up
+    this.speedMul = lead < -150 ? 1.05 + Math.min(0.07, (-lead - 150) / 4000) : 1;
     if (this.berth && this.berth.s - b.s < 260) { this.mode = 'dock'; this.dockFrom = { x: b.x, s: b.s, h: b.heading, v: b.v }; this.dockT = 0; }
     return steer;
   }
@@ -474,6 +492,12 @@ export class RivalAI {
       const toBank = Math.sign(B.x - f.x) || 1;
       const myOff = b.x - this.river.center(b.s);
       for (const v of blocker) {
+        // one lying between her and the pontoon cannot cross her bows: it keeps its line and carries on past
+        if ((v.off - myOff) * toBank > 0) {
+          v.horned = true; v.dockWaved = this; v.dockTarget = v.off;
+          v.v = Math.max(v.v, v.kind === 'boat' ? 1.5 : 3);
+          continue;
+        }
         const clearOff = myOff - toBank * (b.beam / 2 + v.beam / 2 + 25);
         if (v.dockWaved !== this || (v.targetOff - clearOff) * toBank > 1) {
           v.horned = true; v.dockWaved = this;
@@ -485,7 +509,8 @@ export class RivalAI {
       if ((this.holdHonkT = (this.holdHonkT || 0) - dt) <= 0) { this.holdHonkT = 6; this.honk(); }
       // a vessel right under her bow cannot get out of the way: she goes slow astern to give it room,
       // and plans a fresh approach from wherever she ends up
-      if (this.inWay([{ x: b.x, s: b.s, h: b.heading }], traffic, 6)) {
+      const under = this.inWay([{ x: b.x, s: b.s, h: b.heading }], traffic, 6);
+      if (under && under.some((v) => (v.s - b.s) * Math.cos(b.heading) + (v.x - b.x) * Math.sin(b.heading) > 0)) {
         const back = Math.min(1.5, (this.astern || 0) + dt * 0.6);
         this.astern = back;
         b.x -= Math.sin(b.heading) * back * dt;

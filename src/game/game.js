@@ -331,7 +331,7 @@ export class Game {
     this.traffic.rival = this.rival;
     const pb = this.noseBerth(this.fromGhat, this.fromS, 40, spec);
     const rb = this.noseBerth(this.fromGhat, this.fromS, 150, rspec);
-    this.undock = null; this.rivalUndock = null;
+    this.undock = null; this.rivalUndock = null; this.rivalWaitFrom = null;
     Object.assign(this.player, { x: pb.x, s: pb.s, heading: pb.h });
     Object.assign(this.rival, { x: rb.x, s: rb.s, heading: rb.h });
     this.ai = new RivalAI(this.rival, river);
@@ -643,7 +643,7 @@ export class Game {
 
   stepRival(dt) {
     if (this.ai.mode === 'undock') {
-      if (this.rivalUndock.update(dt)) { this.ai.mode = 'race'; this.rival.throttle = 2; }
+      if (this.rivalUndock.update(dt, (poses, starting) => this.rivalPathClear(poses, starting))) { this.ai.mode = 'race'; this.rival.throttle = 2; }
       return;
     }
     const steer = this.ai.update(dt, this.traffic, this.player);
@@ -654,6 +654,41 @@ export class Game {
       this.rival.roll = clamp(this.rival.roll, -0.15, 0.15);
       this.collideRival(dt);
     }
+  }
+
+  // Is the water the rival is about to move through free of the player's launch, now and where she
+  // will be in the next few seconds? (Used while the rival backs out of her berth and swings round.)
+  rivalPathClear(poses, starting) {
+    const p = this.player, b = this.rival;
+    if (this.state !== 'voyage') return true;
+    // Before letting go, she lets a launch that is under way go past first: the vessel leaving a berth
+    // gives way to the one in the channel. That covers the player backing out of her own berth, swinging
+    // round, or coming down from upstream in time to meet her while she is still across the channel.
+    if (starting) {
+      const ds = b.s - p.s;
+      const ud = this.rivalUndock, busy = ud ? ud.T1 + ud.T2 : 60;
+      const eta = ds / Math.max(1, p.v * Math.cos(p.heading - this.river.dir(p.s)));
+      const underWay = Math.abs(p.v) > 0.8 || Math.abs(p.yawRate) > 0.02 || p.throttle !== 0;
+      if (underWay && ds > -b.len - 20 && (ds < 160 || eta < busy)) { this.rivalWaitFrom = this.clockT; return false; }
+      // the player has stopped out in the channel just upstream: she will move any moment, so wait for her
+      // (for a while: if she just sits there, the rival goes, and it is up to the player to keep clear)
+      const R = this.R, offBerth = R && Math.hypot(p.x - R.berthX, p.s - R.berthS) > 15;
+      if (offBerth && ds > -b.len - 20 && ds < 260) {
+        if (this.rivalWaitFrom == null) this.rivalWaitFrom = this.clockT;
+        if (this.clockT - this.rivalWaitFrom < 45) return false;
+      }
+    }
+    const vx = p.fwdX * p.v + Math.cos(p.heading) * p.side, vz = p.fwdZ * p.v + Math.sin(p.heading) * p.side;
+    const pc = [];
+    for (const T of [0, 2, 4, 6]) for (const c of p.circles()) pc.push({ x: c.x + vx * T, z: c.z + vz * T, r: c.r });
+    const save = { x: b.x, s: b.s, h: b.heading };
+    let clear = true;
+    for (const q of poses) {
+      b.x = q.x; b.s = q.s; b.heading = q.h;
+      if (b.circles().some((a) => pc.some((c) => Math.hypot(a.x - c.x, a.z - c.z) < a.r + c.r + 10))) { clear = false; break; }
+    }
+    b.x = save.x; b.s = save.s; b.heading = save.h;
+    return clear;
   }
 
   // The rival is solid too: it cannot pass through banks, bridge piers, landings, sandbanks or other boats.
@@ -677,6 +712,17 @@ export class Game {
         b.x += (dx / d) * (min - d);
         b.s -= (dz / d) * (min - d);
         slow = Math.max(slow, 1.2);
+      }
+    }
+    // the player's launch: if the rival runs into her, the rival is stopped, not the player shoved along
+    {
+      const pcs = this.player.circles();
+      for (const a of b.circles()) for (const c of pcs) {
+        const dx = a.x - c.x, dz = a.z - c.z, d = Math.hypot(dx, dz), min = a.r + c.r;
+        if (d >= min || d < 0.001) continue;
+        b.x += (dx / d) * (min - d);
+        b.s -= (dz / d) * (min - d);
+        slow = Math.max(slow, 2.5);
       }
     }
     // sandbanks: run aground, like the player
@@ -1008,18 +1054,23 @@ export class Game {
       }
     }
     // other vessels
+    // push the player clear of another hull: the deepest overlap first, a few passes so that
+    // a hull touching along its length (alongside, or lying across her) is fully cleared
     const hitWith = (circlesB, kind, onHit) => {
-      for (const a of circles) for (const b of circlesB) {
-        const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz), min = a.r + b.r;
-        if (d < min && d > 0.001) {
-          const push = (min - d);
-          p.x += (dx / d) * push;
-          p.s -= (dz / d) * push;
-          onHit(dx / d, dz / d);
-          return true;
+      let hitN = null;
+      for (let pass = 0; pass < 4; pass++) {
+        let best = null;
+        for (const a of p.circles()) for (const b of circlesB) {
+          const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz), min = a.r + b.r;
+          if (d < min && d > 0.001 && (!best || min - d > best.pen)) best = { nx: dx / d, nz: dz / d, pen: min - d };
         }
+        if (!best) break;
+        p.x += best.nx * best.pen;
+        p.s -= best.nz * best.pen;
+        hitN ||= best;
       }
-      return false;
+      if (hitN) onHit(hitN.nx, hitN.nz);
+      return !!hitN;
     };
     for (const v of this.traffic.list) {
       if (Math.abs(v.s - p.s) > 120) continue;
