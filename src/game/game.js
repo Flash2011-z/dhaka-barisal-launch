@@ -4,7 +4,7 @@ import { t, setLang, getLang, launchName } from '../core/i18n.js';
 import { Sound } from '../core/audio.js';
 import { Input } from '../core/input.js';
 import { LAUNCHES, launchById } from '../data/launches.js';
-import { LEGS, RIVER_MIN_PER_SEC, GHAT_MIN_PER_SEC } from '../data/routes.js';
+import { ROUTES, LEGS, RIVER_MIN_PER_SEC, GHAT_MIN_PER_SEC } from '../data/routes.js';
 import { River } from '../world/river.js';
 import { buildWater, Wake, WaterMirror } from '../world/water.js';
 import { Smoke } from '../world/smoke.js';
@@ -18,7 +18,7 @@ import { SkySystem } from '../world/sky.js';
 import { Rain, planStorm, stormAt } from '../world/weather.js';
 import { Ropes } from '../world/ropes.js';
 import { buildGhat } from '../world/ghat.js';
-import { buildLaunch } from '../ships/launchBuilder.js';
+import { buildLaunch, setRouteBoard } from '../ships/launchBuilder.js';
 import { Boat } from '../ships/physics.js';
 import { Traffic, RivalAI } from '../ships/traffic.js';
 import { Undock } from '../ships/undock.js';
@@ -63,7 +63,15 @@ export class Game {
       this.composer.addPass(new OutputPass());
     }
     this.clockT = 0;
-    this.leg = LEGS.sad_cha;
+    // the chosen route (its first leg). The world is built for one leg, so changing route reloads the page.
+    // ?route=barisal in the address opens a route for testing, even if it is still locked.
+    const asked = new URLSearchParams(location.search).get('route');
+    const route = ROUTES.find((r) => r.id === asked) || ROUTES.find((r) => r.id === save.route && this.routeOpen(r)) || ROUTES[0];
+    this.routeId = route.id;
+    this.leg = LEGS[route.legs[0]];
+    this.sideA = this.leg.origin.side ?? this.leg.pierSide;   // the bank of the ghat you leave from
+    this.sideB = this.leg.dest.side ?? this.leg.pierSide;     // the bank of the ghat you sail to
+    setRouteBoard(this.leg.board);
     this.river = new River(this.leg);
     this.hud = new HUD();
     this.input = new Input(canvas);
@@ -94,7 +102,7 @@ export class Game {
   // ---------------- world ----------------
   buildWorld() {
     const { scene, river, leg } = this;
-    const side = leg.pierSide;
+    const side = this.sideA, sideB = this.sideB, A = leg.origin, B = leg.dest;
     this.sky = new SkySystem(scene, this.renderer, this.high);
     if (this.quality === 'medium') this.sky.sun.shadow.mapSize.set(1024, 1024);
     // phones (low and medium) see less far: the haze closes in sooner and far scenery is not drawn
@@ -115,26 +123,28 @@ export class Game {
     this.rain = new Rain(scene, this.quality === 'low' ? 1200 : 2600);
     this.ropes = new Ropes(scene);
 
-    this.sadS = 10;
-    this.chaS = river.L + 45;
-    this.sadGhat = buildGhat({ len: 420, side, crowd: this.quality === 'low' ? 260 : 520, big: true, bn: 'সদরঘাট', en: 'SADARGHAT', seed: 3 });
-    this.chaGhat = buildGhat({ len: 260, side, crowd: this.quality === 'low' ? 140 : 280, big: false, bn: 'চাঁদপুর', en: 'CHANDPUR', seed: 8 });
-    for (const [g, s] of [[this.sadGhat, this.sadS], [this.chaGhat, this.chaS]]) {
-      g.position.set(river.edge(s, side), 0, -s);
+    this.fromS = 10;
+    this.toS = river.L + 45;
+    this.fromGhat = buildGhat({ len: A.len, side, crowd: this.quality === 'low' ? A.crowd / 2 : A.crowd, big: A.big, bn: A.bn, en: A.en, seed: A.seed });
+    this.toGhat = buildGhat({ len: B.len, side: sideB, crowd: this.quality === 'low' ? B.crowd / 2 : B.crowd, big: B.big, bn: B.bn, en: B.en, seed: B.seed });
+    this.fromGhat.userData.side = side;
+    this.toGhat.userData.side = sideB;
+    for (const [g, s] of [[this.fromGhat, this.fromS], [this.toGhat, this.toS]]) {
+      g.position.set(river.edge(s, g.userData.side), 0, -s);
       g.rotation.y = -river.dir(s);
       g.updateMatrixWorld(true);
       scene.add(g);
     }
-    this.ghats = [{ g: this.sadGhat, len: 420 }, { g: this.chaGhat, len: 260 }];
-    for (const gh of [this.sadGhat, this.chaGhat]) gh.traverse((o) => { if (o.isMesh) { o.castShadow = this.high; o.receiveShadow = this.high; } });
+    this.ghats = [{ g: this.fromGhat, len: A.len, side }, { g: this.toGhat, len: B.len, side: sideB }];
+    for (const gh of [this.fromGhat, this.toGhat]) gh.traverse((o) => { if (o.isMesh) { o.castShadow = this.high; o.receiveShadow = this.high; } });
     // keep trees and houses off the ghats, the landmarks and the bridge approaches
     const L = river.L;
     const avoid = [
       // the pontoons, and the terminal building behind them; the city comes right up behind
-      { side, s0: this.sadS - 225, s1: this.sadS + 225, d: 46 },
-      { side, s0: this.sadS - 95, s1: this.sadS + 95, d: 92 },
-      { side, s0: this.chaS - 150, s1: this.chaS + 150, d: 46 },
-      { side, s0: this.chaS - 40, s1: this.chaS + 40, d: 64 }
+      ...[[side, this.fromS, A], [sideB, this.toS, B]].flatMap(([sd, s, g]) => [
+        { side: sd, s0: s - g.len / 2 - 15, s1: s + g.len / 2 + 15, d: 46 },
+        { side: sd, s0: s - (g.big ? 95 : 40), s1: s + (g.big ? 95 : 40), d: g.big ? 92 : 64 }
+      ])
     ];
     // a bridge and its approach roads: a band along the bridge's own line (it crosses at an angle)
     for (const b of leg.bridges) {
@@ -167,7 +177,7 @@ export class Game {
     this.moored = [];
     this.mooredSrc = [];
     const extras = LAUNCHES.slice().reverse();
-    const slots = [7, -10, -27, -44, -61, -78, -95, -112, 75, 92, 109, 186, 203];
+    const slots = A.slots;
     slots.forEach((s, i) => {
       const spec = extras[i % extras.length];
       let m;
@@ -177,7 +187,7 @@ export class Game {
         const src = this.mooredSrc[i % extras.length], ud = src.userData;
         src.userData = {}; m = src.clone(); src.userData = ud;
       }
-      const edge = this.ghatPoint(this.sadGhat, this.sadS, s, 0);
+      const edge = this.ghatPoint(this.fromGhat, this.fromS, s, 0);
       const h = side > 0 ? Math.PI / 2 : -Math.PI / 2;
       m.position.set(edge.x - side * (spec.len / 2 + 0.6), 0, -edge.s);
       m.rotation.y = -h;
@@ -207,7 +217,7 @@ export class Game {
     }
     this.traffic = new Traffic(scene, river, leg);
     this.traffic.obstacles = this.obstacles;
-    this.traffic.keepClear = [{ s0: this.sadS - 260, s1: this.sadS + 260, side, d: 150 }, { s0: this.chaS - 320, s1: this.chaS + 200, side, d: 110 }];
+    this.traffic.keepClear = [{ s0: this.fromS - 260, s1: this.fromS + 260, side, d: 150 }, { s0: this.toS - 320, s1: this.toS + 200, side: sideB, d: 110 }];
     this.traffic.bridges = this.bridges;
     this.traffic.shadows = this.high;
 
@@ -221,7 +231,7 @@ export class Game {
 
   // world position on a ghat's outer (water) edge at river distance s, pushed out by `out` metres
   ghatPoint(ghat, s0, s, out) {
-    const side = this.leg.pierSide;
+    const side = ghat.userData.side;
     const v = new THREE.Vector3(ghat.userData.outerX - side * out, 0, -(s - s0));
     ghat.localToWorld(v);
     return { x: v.x, s: -v.z };
@@ -229,7 +239,7 @@ export class Game {
 
   // nose-in berth: bow against the pontoon, the launch at right angles to the river
   noseBerth(ghat, s0, s, spec) {
-    const side = this.leg.pierSide;
+    const side = ghat.userData.side;
     const p = this.ghatPoint(ghat, s0, s, spec.len / 2 + 0.6);
     return { x: p.x, s: p.s, h: this.river.dir(s0) + side * Math.PI / 2 };
   }
@@ -251,6 +261,26 @@ export class Game {
     return this.meshCache[k];
   }
 
+  // a route can be played once it is free or bought
+  routeOpen(r) { return !r.unlock || (save.unlocked || []).includes(r.id); }
+
+  // tap a route in the menu: buy it if it is locked and the bank has enough, then switch to it
+  pickRoute(id) {
+    const r = ROUTES.find((x) => x.id === id);
+    if (!r) return;
+    if (!this.routeOpen(r)) {
+      if (save.bank < r.unlock) return;
+      save.bank -= r.unlock;
+      save.unlocked = [...(save.unlocked || []), r.id];
+    }
+    if (r.id === this.routeId && !new URLSearchParams(location.search).get('route')) { persist(); this.renderMenu(); return; }
+    save.route = r.id;
+    persist();
+    // the river, towns and ghats are built for one leg: rebuild by reloading (without a ?route= override)
+    $('loading')?.classList.remove('hide');
+    location.href = location.pathname;
+  }
+
   // ---------------- run setup ----------------
   setupRun() {
     const { river, leg, scene } = this;
@@ -266,15 +296,15 @@ export class Game {
     this.player = new Boat(spec);
     this.rival = new Boat(rspec);
     this.traffic.rival = this.rival;
-    const pb = this.noseBerth(this.sadGhat, this.sadS, 40, spec);
-    const rb = this.noseBerth(this.sadGhat, this.sadS, 150, rspec);
+    const pb = this.noseBerth(this.fromGhat, this.fromS, 40, spec);
+    const rb = this.noseBerth(this.fromGhat, this.fromS, 150, rspec);
     this.undock = null; this.rivalUndock = null;
     Object.assign(this.player, { x: pb.x, s: pb.s, heading: pb.h });
     Object.assign(this.rival, { x: rb.x, s: rb.s, heading: rb.h });
     this.ai = new RivalAI(this.rival, river);
     this.ai.bridges = this.bridges;
-    this.ai.berth = this.berth(this.chaGhat, this.chaS, river.L + 92, rspec);
-    this.dockBerth = this.berth(this.chaGhat, this.chaS, river.L, spec);
+    this.ai.berth = this.berth(this.toGhat, this.toS, river.L + 92, rspec);
+    this.dockBerth = this.berth(this.toGhat, this.toS, river.L, spec);
 
     for (const v of this.traffic.list.slice()) this.traffic.remove(v);
     this.traffic.populate(260, 2300);
@@ -318,9 +348,10 @@ export class Game {
 
   renderMenu() {
     this.hud.menu({
-      bank: save.bank, best: save.best[this.leg.id] || 0, launchIdx: this.launchIdx,
+      bank: save.bank, best: save.best[this.leg.id] || 0, launchIdx: this.launchIdx, route: this.routeId, unlocked: (save.unlocked || []).concat(this.routeId),
       controls: save.controls, quality: this.quality, mute: save.mute, weather: save.weather || 'auto', fps: !!save.fps, autoQ: save.autoQ !== false
     });
+    document.querySelectorAll('#routes .route').forEach((b) => { b.onclick = () => this.pickRoute(b.dataset.route); });
   }
 
   startGhat() {
@@ -330,7 +361,7 @@ export class Game {
     const R = this.R, spec = this.player.spec, leg = this.leg;
     const f = $('gFare'); f.min = leg.fareMin; f.max = leg.fareMax; f.value = R.fare;
     const l = $('gLimit'); l.min = 0; l.max = spec.capacity * 2; l.value = R.limit;
-    this.hud.gToast(t('k1'));
+    this.hud.gToast(t(leg.text.calls[0]));
     Sound.horn(true);
   }
 
@@ -520,13 +551,13 @@ export class Game {
       }
     }
     R.shoutT -= dt;
-    if (R.shoutT <= 0) { R.shoutT = 6 + Math.random() * 4; if (this.hud.gToastT <= 0) this.hud.gToast(t(['k1', 'k2', 'k3', 'k4'][Math.floor(Math.random() * 4)])); }
+    if (R.shoutT <= 0) { R.shoutT = 6 + Math.random() * 4; if (this.hud.gToastT <= 0) this.hud.gToast(t(leg.text.calls[Math.floor(Math.random() * leg.text.calls.length)])); }
     this.updateRivalDeparture();
     this.stepRival(dt);
     this.traffic.update(dt, this.clockT, this.player, 0.2);
 
     this.hud.ghat({
-      mins: R.mins, sched: R.sched, fare: R.fare, rivalFare: R.rivalFare, rivalName: launchName(this.rival.spec), rivalLeft: R.rivalLeft,
+      title: leg.text.ghat, mins: R.mins, sched: R.sched, fare: R.fare, rivalFare: R.rivalFare, rivalName: launchName(this.rival.spec), rivalLeft: R.rivalLeft,
       limit: R.limit, boarded: R.boarded, cap: spec.capacity, waiting: R.pool - R.boarded
     });
     Sound.set({ engine: 0.2, rpm: 0.1, water: 0.3, crowd: 1 });
@@ -670,7 +701,7 @@ export class Game {
     this.stepRival(dt);
     if (this.ai.docked && !R.rivalDocked) {
       R.rivalDocked = true;
-      this.ropes.throwFrom(this.rMesh, this.rival, this.ai.berth, this.leg.pierSide);
+      this.ropes.throwFrom(this.rMesh, this.rival, this.ai.berth, this.sideB);
       if (!R.docked) { R.rivalFirst = true; this.hud.toast(t('w_rivalDocked', { name: launchName(this.rival.spec) }), '', 3.5, 1); }
     }
     this.traffic.update(dt, this.clockT, p, river.waves(p.s));
@@ -705,8 +736,8 @@ export class Game {
     // places along the way
     const zone = river.zone(p.s);
     if (zone !== R.zone) {
-      if (R.zone && zone === 'z_dhal') this.hud.toast(t('w_dhal'), '', 3, 1);
-      if (R.zone && zone === 'z_meg') this.hud.toast(t('w_meghna'), '', 4, 1);
+      const msg = this.leg.zones.find((z) => z[1] === zone)?.[2];
+      if (R.zone && msg) this.hud.toast(t(msg), '', 4, 1);
       R.zone = zone;
     }
     // title cards for towns, bridges and landmarks as they come into view
@@ -723,9 +754,11 @@ export class Game {
         this.hud.toast(t('w_bridge', { name: getLang() === 'bn' ? b.def.bn : b.def.en }), '', 4.5, 2);
       }
     }
-    if (!R.sunsetSaid && this.sky.night > 0.3) { R.sunsetSaid = true; this.hud.toast(t('w_sunset'), '', 3.5, 1); }
-    // the maghrib azan from the mosques on the banks, just after sunset
-    if (!R.azanSaid && R.mins >= 17.4 * 60 + 4) { R.azanSaid = true; Sound.azan(); this.hud.toast(t('w_azan'), '', 4.5, 1); }
+    if (!this.leg.night && !R.sunsetSaid && this.sky.night > 0.3) { R.sunsetSaid = true; this.hud.toast(t('w_sunset'), '', 3.5, 1); }
+    // a night leg: first light before you reach the ghat
+    if (this.leg.night && !R.dawnSaid && this.sky.night < 0.5) { R.dawnSaid = true; this.hud.toast(t('w_dawn'), 'good', 3.5, 1); }
+    // the azan from the mosques on the banks: maghrib just after sunset, or fajr before dawn on the night leg
+    if (!R.azanSaid && R.mins >= (this.leg.azanAt ?? 17.4 * 60 + 4)) { R.azanSaid = true; Sound.azan(); this.hud.toast(t(this.leg.azanText || 'w_azan'), '', 4.5, 1); }
     // the kalbaishakhi: a warning as the sky darkens, and word when it has passed
     R.storm = stormAt(R.stormPlan, p.s);
     this.river.stormK = R.storm;
@@ -758,7 +791,7 @@ export class Game {
     R.fuel += FUEL_POWER[p.throttle] * FUEL_RATE * (spec.len / 75) * dt;
 
     this.hud.river({
-      zone, place: R.placeName, toName: 'p_cha', km: Math.max(0, (this.dockBerth.s - p.s) / this.dockBerth.s * 105).toFixed(1),   // the real trip is about 105 km
+      zone, place: R.placeName, toName: 'p_' + this.leg.to, km: Math.max(0, (this.dockBerth.s - p.s) / this.dockBerth.s * this.leg.km).toFixed(1),   // the real length of the trip
       mins: R.mins, due: R.due, me: clamp(p.s / this.dockBerth.s, 0, 1), riv: clamp(this.rival.s / this.dockBerth.s, 0, 1),
       roll: p.roll, pax: R.boarded, cap: spec.capacity, comfort: R.comfort, hull: R.hull, speed: p.v, throttle: p.throttle, hornUrgent,
       windRel: Math.atan2(R.windX, -R.windZ) - p.heading, windKmh: Math.hypot(R.windX, R.windZ) * 3.6
@@ -769,8 +802,8 @@ export class Game {
   updateDocking(dt) {
     const R = this.R, p = this.player, B = this.dockBerth;
     const toGo = B.s - p.s;
-    if (toGo < 1400 && !R.currentSaid) { R.currentSaid = true; this.hud.toast(t('w_current'), '', 6, 2); }
-    if (toGo < 650 && !R.dockSaid) { R.dockSaid = true; this.hud.toast(t('w_dock'), '', 5, 2); }
+    if (toGo < 1400 && !R.currentSaid) { R.currentSaid = true; this.hud.toast(t(this.leg.text.current), '', 6, 2); }
+    if (toGo < 650 && !R.dockSaid) { R.dockSaid = true; this.hud.toast(t(this.leg.text.dock), '', 5, 2); }
     this.marker.visible = toGo < 900 && !R.docked;
     if (this.marker.visible) {
       // a rectangle on the water the size of the launch
@@ -787,7 +820,7 @@ export class Game {
     if (inZone && Math.abs(dh) < 0.3) {
       if (Math.abs(p.v) < 2.4) {
         R.dockHold += dt;
-        if (R.dockHold < 0.1) { this.hud.toast(t('w_docking'), 'good', 2, 2); this.ropes.throwFrom(this.pMesh, p, B, this.leg.pierSide); }
+        if (R.dockHold < 0.1) { this.hud.toast(t('w_docking'), 'good', 2, 2); this.ropes.throwFrom(this.pMesh, p, B, this.sideB); }
         if (R.dockHold > 1.2 && !R.ropesSaid) { R.ropesSaid = true; this.hud.toast(t('w_ropes'), 'good', 2.5, 2); }
         // the ropes hold her against the current
         p.v *= Math.max(0, 1 - dt * 1.5); p.side *= Math.max(0, 1 - dt * 2);
@@ -808,7 +841,7 @@ export class Game {
 
   // banks, pontoons, chars, traffic and the rival
   collide(dt) {
-    const R = this.R, p = this.player, river = this.river, side = this.leg.pierSide;
+    const R = this.R, p = this.player, river = this.river;
     R.bankCD = Math.max(0, R.bankCD - dt);
     R.groundCD = Math.max(0, R.groundCD - dt);
     const circles = p.circles();
@@ -830,12 +863,13 @@ export class Game {
     const v3 = this.tmpV || (this.tmpV = new THREE.Vector3());
     for (const c of circles) {
       // pontoons: test in the ghat's own (rotated) space, where the outer edge is a straight line
-      let atPontoon = false;
+      let atPontoon = 0;
       for (const gh of this.ghats) {
+        const side = gh.side;
         v3.set(c.x, 0, c.z);
         gh.g.worldToLocal(v3);
         if (Math.abs(v3.z) > gh.len / 2 + c.r) continue;
-        atPontoon = true;
+        atPontoon = side;
         const ox = gh.g.userData.outerX;
         const pen = side > 0 ? v3.x + c.r - ox : ox - (v3.x - c.r);
         if (pen > 0) {
@@ -849,7 +883,7 @@ export class Game {
       const s = -c.z;
       const lat = c.x - river.center(s);
       const sgn = Math.sign(lat);
-      if (atPontoon && sgn === side) continue;
+      if (atPontoon && sgn === atPontoon) continue;
       const cosT = Math.cos(river.dir(s));
       const pen = Math.abs(lat) + c.r / cosT - (river.width(s) / 2 - 3);
       if (pen > 0) {
@@ -1038,19 +1072,19 @@ export class Game {
     save.runs++;
     persist();
     this.hud.results({
-      arrive: R.mins, due: R.due, late, pax: R.boarded, fare: R.fare, fares, fuel, damage, fines: R.fines, profit,
+      title: this.leg.text.result, arrive: R.mins, due: R.due, late, pax: R.boarded, fare: R.fare, fares, fuel, damage, fines: R.fines, profit,
       pts, score, newBest, beatRival, rivalName: launchName(this.rival.spec)
     });
     setTimeout(() => {
       if (this.state !== 'results') return;
-      this.hud.toast(t('w_docked'), 'good', 2, 3);
+      this.hud.toast(t(this.leg.text.docked), 'good', 2, 3);
       show('results', true);
       show('hud', false);
       $('resAgain').onclick = () => { show('results', false); this.again(); };
       $('resMenu').onclick = () => this.toMenu();
     }, 1800);
     show('hud', true);
-    this.hud.toast(t('w_docked'), 'good', 2, 4);
+    this.hud.toast(t(this.leg.text.docked), 'good', 2, 4);
   }
 
   again() {
@@ -1146,7 +1180,8 @@ export class Game {
     const portrait = this.aspect < 1;
     const base = new THREE.Vector3(p.x, 0, -p.s);
     const fwd = new THREE.Vector3(p.fwdX, 0, p.fwdZ);
-    const side = this.leg.pierSide;
+    // the ghat side of the launch: the start ghat before the trip, the end ghat after it
+    const side = this.state === 'results' ? this.sideB : this.sideA;
     let pos, look, k = 2.2;
     if (this.state === 'menu' || this.state === 'ghat') {
       const a = tt * (this.state === 'menu' ? 0.06 : 0.1);
@@ -1236,7 +1271,7 @@ export class Game {
     }
     const wx = this.sky.wx;
     wx.storm = st;
-    wx.smog = clamp(1 - p.s / 1700, 0, 1);
+    wx.smog = this.leg.smog ? clamp(1 - p.s / this.leg.smog, 0, 1) : 0;
     wx.mist = clamp((nPrev - 0.35) / 0.4, 0, 1) * (0.55 + 0.45 * clamp(p.s / river.L, 0, 1)) * (1 - st);
     wx.flash = R.flash;
     this.sky.update(mins, new THREE.Vector3(p.x, 0, -p.s), cam.position, this.water);
@@ -1248,17 +1283,19 @@ export class Game {
       for (const m of [this.pMesh, this.rMesh, ...this.mooredSrc]) m.userData.setNight(n);
       this.river.setNight(n);
       this.lm.setNight(n);
-      this.sadGhat.userData.setNight(n);
-      this.chaGhat.userData.setNight(n);
+      this.fromGhat.userData.setNight(n);
+      this.toGhat.userData.setNight(n);
     }
     const u = this.water.userData.uniforms;
     u.uTime.value += dt;
     const w = river.waves(p.s);
     u.uWave.value = 0.3 + w * 0.9;
     const k = clamp(p.s / river.L, 0, 1);
-    // the Buriganga is dark and grey-green; the Meghna is wide and silty brown
-    u.uDeep.value.set('#2a302a').lerp(new THREE.Color('#4d4535'), k);
-    u.uShallow.value.set('#46503f').lerp(new THREE.Color('#7d6f52'), k);
+    // the Buriganga is dark and grey-green; the Meghna is wide and silty brown (each leg can set its own)
+    const wc = this.leg.water || { deep: ['#2a302a', '#4d4535'], shallow: ['#46503f', '#7d6f52'] };
+    const wcol = this.tmpC1 || (this.tmpC1 = new THREE.Color());
+    u.uDeep.value.set(wc.deep[0]).lerp(wcol.set(wc.deep[1]), k);
+    u.uShallow.value.set(wc.shallow[0]).lerp(wcol.set(wc.shallow[1]), k);
     this.water.position.set(Math.round(cam.position.x / 20) * 20, 0, Math.round(cam.position.z / 20) * 20);
     this.wake.update(dt, 1 - n * 0.6);
     this.smoke.update(dt, (R.windX || 0) * 0.5, (R.windZ || 0) * 0.5, n);
@@ -1295,7 +1332,7 @@ export class Game {
     // hide the Sadarghat launches once far away
     const far = p.s > 1300;
     for (const m of this.moored) m.visible = !far;
-    this.sadGhat.visible = p.s < 1800;
+    this.fromGhat.visible = p.s < 1800;
   }
 
   resize() {

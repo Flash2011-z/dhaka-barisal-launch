@@ -116,7 +116,7 @@ export class HUD {
 
   // ---- ghat ----
   ghat(d) {
-    setText('gTitle', t('g_title'));
+    setText('gTitle', t(d.title || 'g_title'));
     setText('gClock', `${t('g_now', { t: clock(d.mins) })} · ${d.mins > d.sched ? t('g_late', { m: num(Math.round(d.mins - d.sched)) }) : t('g_sched', { t: clock(d.sched) })}`);
     $('gClock').classList.toggle('late', d.mins > d.sched);
     setText('gFareL', t('g_fare'));
@@ -149,10 +149,12 @@ export class HUD {
     setText('mBank', `${t('bank', { m: money(state.bank) })} · ${t('best', { s: num(state.best || 0) })}`);
     setText('mHow', t('howto'));
     setText('mKeys', t('keys'));
+    // a route is open once bought (or free); a locked one can be bought when the bank has enough
     setHTML('routes', ROUTES.map((r) => {
-      const locked = r.unlock > state.bank || r.soon;
-      const note = r.soon ? t('soon') : locked ? t('locked', { cost: money(r.unlock) }) : t('via_' + r.id);
-      return `<button class="route ${r.id === 'chandpur' ? 'sel' : ''}" ${locked ? 'disabled' : ''}><b>${esc(t('r_' + r.id))}</b><small>${esc(note)}</small></button>`;
+      const open = !r.unlock || state.unlocked.includes(r.id);
+      const canBuy = !open && state.bank >= r.unlock;
+      const note = open ? t('via_' + r.id) : t(canBuy ? 'unlock' : 'locked', { cost: money(r.unlock) });
+      return `<button class="route ${r.id === state.route ? 'sel' : ''}" data-route="${esc(r.id)}" ${open || canBuy ? '' : 'disabled'}><b>${esc(t('r_' + r.id))}</b><small>${esc(note)}</small></button>`;
     }).join(''));
     const spec = LAUNCHES[state.launchIdx];
     setText('pName', launchName(spec));
@@ -178,7 +180,7 @@ export class HUD {
     const row = (a, b, cls = '') => `<span class="${cls}">${esc(a)}</span><span class="${cls}">${esc(b)}</span>`;
     const timeTxt = r.late <= 0 ? (r.late > -3 ? t('res_ontime') : t('res_early', { m: num(Math.round(-r.late)) })) : t('res_late', { m: num(Math.round(r.late)) });
     setHTML('resCard', `
-      <h2>${esc(t('res_title'))}</h2>
+      <h2>${esc(t(r.title || 'res_title'))}</h2>
       <p class="mut">${esc(t('res_time', { t: clock(r.arrive), d: clock(r.due) }))} · ${esc(timeTxt)}</p>
       <div class="res">
         ${row(t('res_fares', { n: num(r.pax), f: money(r.fare) }), money(r.fares))}

@@ -54,7 +54,8 @@ export class River {
   current(s, x) {
     const u = this.u(s);
     const lee = 1 - 0.65 * Math.min(1, Math.max(0, (s - (this.L - 700)) / 450));
-    const base = (0.35 + 0.6 * Math.min(1, Math.max(0, (u - 0.5) / 0.35))) * lee;
+    const flow = this.leg.current ? lerpTable(this.leg.current, u) : 0.35 + 0.6 * Math.min(1, Math.max(0, (u - 0.5) / 0.35));
+    const base = flow * lee;
     const lat = Math.min(1, Math.abs(x - this.center(s)) / (this.width(s) / 2));
     return base * (1 - 0.7 * lat * lat);
   }
