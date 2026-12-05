@@ -20,8 +20,8 @@ export class AzanCalls {
         c.started = true;
         if (mins > c.at + 6) continue;   // long past (the run skipped ahead)
         if (!P.said) { P.said = true; onCall?.(P.name); }
-        const spot = this.place(player);
-        const v = Sound.azanVoice({ rate: c.rate, gain: c.gain });
+        const spot = this.place(player, c.far);
+        const v = Sound.azanVoice({ gain: c.gain });
         if (v) this.voices.push({ v, x: spot.x, z: spot.z, h: spot.h });
       }
     }
@@ -33,13 +33,14 @@ export class AzanCalls {
       const a = this.voices[i];
       if (a.v.done) { this.voices.splice(i, 1); continue; }
       const dx = a.x - cam.position.x, dz = a.z - cam.position.z, d = Math.hypot(dx, dz, a.h - cam.position.y);
-      const level = 260 / (260 + d);
+      const level = 320 / (320 + d);
       const pan = (dx * rx + dz * rz) / rl / Math.max(d, 1);
       a.v.set(level, pan, Math.min(1, d / 1800));
     }
   }
   // a mosque near the launch, nearest first but not always the very nearest; each used once
-  place(player) {
+  // (far: one of the farther ones, for the later callers)
+  place(player, far) {
     const r = this.river, list = r.mosques || [];
     const near = [];
     for (let i = 0; i < list.length; i++) {
@@ -49,14 +50,15 @@ export class AzanCalls {
     }
     near.sort((a, b) => a[0] - b[0]);
     if (near.length && Math.random() < 0.85) {
-      const [, i] = near[Math.min(near.length - 1, Math.floor(Math.random() * Math.min(3, near.length)))];
+      const k = far ? Math.min(near.length - 1, 2 + Math.floor(Math.random() * 3)) : 0;
+      const [, i] = near[k];
       this.used.add(i);
       return list[i];
     }
     // a village mosque just back from either bank, somewhere around the launch
-    const s = Math.max(0, Math.min(r.L, player.s + (Math.random() - 0.3) * 1800));
+    const s = Math.max(0, Math.min(r.L, player.s + (Math.random() - 0.3) * (far ? 2400 : 900)));
     const side = Math.random() < 0.5 ? -1 : 1;
-    return { x: r.edge(s, side) + side * (60 + Math.random() * 300), z: -s, h: 14 };
+    return { x: r.edge(s, side) + side * (60 + Math.random() * (far ? 500 : 200)), z: -s, h: 14 };
   }
   stop() { for (const a of this.voices) a.v.stop(1.5); this.voices.length = 0; }
 }

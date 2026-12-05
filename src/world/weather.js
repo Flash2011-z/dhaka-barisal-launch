@@ -3,67 +3,101 @@ import * as THREE from 'three';
 // What the weather looks like: rain, the splashes it makes on the river, lightning bolts and the rainbow
 // after a shower. What the weather does, and when, is planned in climate.js.
 
-// Rain: streaks falling round the camera, slanted by the wind. One draw call; not reflected in the water.
+// Rain: drops falling round the camera, each drawn as a thin, soft streak (the blur a drop leaves in the
+// eye), facing the camera, brighter in its middle and fading at both ends. Near drops are long and clear,
+// far ones short and faint, so the rain has depth; with the wind they slant and drift. Some drops catch the
+// light more than others. One draw call; not reflected in the water.
 export class Rain {
   constructor(scene, n = 2400) {
     this.n = n;
-    const pos = new Float32Array(n * 6);
+    const base = new THREE.PlaneGeometry(1, 1, 1, 1).translate(0, -0.5, 0);   // x: across, y: 0 (head) .. -1 (tail)
+    const g = new THREE.InstancedBufferGeometry();
+    g.index = base.index;
+    g.setAttribute('position', base.getAttribute('position'));
+    g.setAttribute('uv', base.getAttribute('uv'));
+    const off = new Float32Array(n * 3), seed = new Float32Array(n * 2);
     for (let i = 0; i < n; i++) {
-      const x = (Math.random() - 0.5) * 80, y = Math.random() * 40, z = (Math.random() - 0.5) * 80;
-      pos.set([x, y, z, x, y, z], i * 6);   // both ends start together; the shader draws the streak
+      // more drops close to the camera, where they are seen one by one
+      const r = 3 + Math.pow(Math.random(), 1.6) * 42, a = Math.random() * Math.PI * 2;
+      off.set([Math.cos(a) * r, Math.random() * 30, Math.sin(a) * r], i * 3);
+      seed.set([Math.random(), Math.random()], i * 2);
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const end = new Float32Array(n * 2), sp = new Float32Array(n * 2);
-    for (let i = 0; i < n; i++) { end[i * 2] = 0; end[i * 2 + 1] = 1; sp[i * 2] = sp[i * 2 + 1] = Math.random(); }
-    g.setAttribute('aEnd', new THREE.BufferAttribute(end, 1));
-    g.setAttribute('aSeed', new THREE.BufferAttribute(sp, 1));
+    g.setAttribute('aOff', new THREE.InstancedBufferAttribute(off, 3));
+    g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 2));
+    g.instanceCount = n;
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector2(6, 3) }, uAmt: { value: 0 }, uCol: { value: new THREE.Color('#c8d0d8') }, uLen: { value: 0.9 }, uFall: { value: 22 } },
-      transparent: true, depthWrite: false,
+      uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector2(6, 3) }, uAmt: { value: 0 }, uCol: { value: new THREE.Color('#c8d0d8') }, uLen: { value: 0.9 }, uFall: { value: 9 }, uHail: { value: 0 }, uPx: { value: 0.002 } },
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
       vertexShader: `
-        attribute float aEnd; attribute float aSeed;
-        uniform float uTime; uniform vec3 uCam; uniform vec2 uWind; uniform float uAmt; uniform float uLen; uniform float uFall;
-        varying float vA;
+        attribute vec3 aOff; attribute vec2 aSeed;
+        uniform float uTime; uniform vec3 uCam; uniform vec2 uWind; uniform float uAmt; uniform float uLen; uniform float uFall; uniform float uHail; uniform float uPx;
+        varying vec2 vUv; varying float vA;
         void main() {
-          float fall = uFall + aSeed * 6.0;
-          // wrap the drops in an 80 m box that moves with the camera
-          vec3 p = position;
-          p.y = mod(p.y - uTime * fall, 40.0);
-          p.x += uWind.x * (40.0 - p.y) / fall;
-          p.z += uWind.y * (40.0 - p.y) / fall;
-          p.xz = mod(p.xz - uCam.xz + 40.0, 80.0) - 40.0 + uCam.xz;
-          p.y += uCam.y - 14.0;
-          // the streak: 0.9 m long, along the fall direction
-          vec3 dir = normalize(vec3(uWind.x, -fall, uWind.y));
-          p -= dir * aEnd * uLen;
-          vA = (aSeed < uAmt ? 1.0 : 0.0) * (0.4 + aEnd * 0.45);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+          float fall = uFall * (0.8 + aSeed.y * 0.4);
+          vec3 vel = vec3(uWind.x, -fall, uWind.y);
+          // wrap the drops in a column that moves with the camera, from the water up to well above it (a chase
+          // camera high over the deck looks down through all of it), drifting with the wind
+          float H = max(30.0, uCam.y + 16.0);
+          vec3 p = aOff;
+          float t = uTime + aSeed.x * 30.0;
+          p.y = mod(p.y / 30.0 * H - t * fall, H);
+          float age = (H - p.y) / fall;
+          p.xz += uWind * age;
+          p.xz = mod(p.xz - uCam.xz + 45.0, 90.0) - 45.0 + uCam.xz;
+          p.y += max(0.0, uCam.y - 14.0) * (H > 30.5 ? 0.0 : 1.0);
+          vec3 dir = normalize(vel);
+          vec3 toCam = p - cameraPosition;
+          float dist = length(toCam);
+          vec3 side = normalize(cross(dir, toCam));
+          // the streak: as long as the drop falls in about a 30th of a second, at least a few pixels wide
+          float len = uLen * length(vel) * (uHail > 0.5 ? 0.012 : 0.034) * (0.7 + aSeed.y * 0.6);
+          // never thinner than about a pixel and a half (thinner triangles are not drawn at all)
+          float wid = max(0.004, dist * uPx * 1.6) * (uHail > 0.5 ? 2.0 : 1.0);
+          vec3 w = p + side * position.x * wid + dir * position.y * len;
+          vUv = vec2(position.x * 2.0, -position.y);
+          // a drop only shows while it is raining hard enough for it; far drops and drops very close fade
+          float on = step(aSeed.x, uAmt);
+          vA = on * (0.4 + 0.6 * fract(aSeed.y * 7.13)) * smoothstep(0.6, 2.0, dist) * (1.0 - smoothstep(25.0, 45.0, dist));
+          vA *= clamp(0.008 / wid, 0.3, 1.0);   // far streaks, widened to a pixel and more, stay faint rather than turning into bars
+          gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
         }`,
       fragmentShader: `
-        uniform vec3 uCol; varying float vA;
-        void main() { if (vA < 0.01) discard; gl_FragColor = vec4(uCol, vA * 0.8); }`
+        uniform vec3 uCol; varying vec2 vUv; varying float vA;
+        void main() {
+          if (vA < 0.005) discard;
+          float across = 1.0 - smoothstep(0.2, 1.0, abs(vUv.x));
+          float along = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.55, 1.0, vUv.y));
+          float a = vA * across * along;
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(uCol, min(1.0, a * 0.95));
+        }`
     });
-    this.lines = new THREE.LineSegments(g, this.mat);
-    this.lines.frustumCulled = false;
-    this.lines.layers.set(1);
-    this.lines.visible = false;
-    scene.add(this.lines);
+    this.mesh = new THREE.Mesh(g, this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.layers.set(1);
+    this.mesh.visible = false;
+    this.lines = this.mesh;
+    scene.add(this.mesh);
   }
-  update(dt, amount, camPos, windX, windZ, night, hail = 0) {
+  // light: the colour of the light the drops catch (the fog colour: bright grey by day, dark at night)
+  // px: the size of one screen pixel at 1 m (2 tan(fov / 2) / height)
+  update(dt, amount, camPos, windX, windZ, night, hail = 0, light = null, px = 0.002) {
     const u = this.mat.uniforms;
+    u.uPx.value = px;
     u.uTime.value += dt;
     u.uAmt.value = amount;
-    // drizzle: fine, short, slow; a downpour: long heavy streaks; hail: short white pellets falling fast
-    u.uLen.value = hail > 0.3 ? 0.25 : 0.35 + amount * 0.75;
-    u.uFall.value = hail > 0.3 ? 30 : 12 + amount * 12;
+    // drizzle: fine and slow; a downpour: heavy drops near terminal speed; hail: short white pellets
+    u.uHail.value = hail > 0.3 ? 1 : 0;
+    u.uLen.value = 0.6 + amount * 0.5;
+    u.uFall.value = hail > 0.3 ? 14 : 5 + amount * 4.5;
     u.uCam.value.copy(camPos);
     u.uWind.value.set(windX, windZ);
-    u.uCol.value.set(hail > 0.3 ? '#f4f6f8' : night > 0.5 ? '#8a94a4' : '#dde3ea');
-    this.lines.visible = amount > 0.01;
+    if (hail > 0.3) u.uCol.value.set('#f2f5f8');
+    else if (light) u.uCol.value.copy(light).multiplyScalar(night > 0.5 ? 1.8 : 1.5).lerp(new THREE.Color(night > 0.5 ? '#9aa4b4' : '#f2f5f8'), 0.45);
+    else u.uCol.value.set(night > 0.5 ? '#8a94a4' : '#dde3ea');
+    this.mesh.visible = amount > 0.01;
   }
 }
-
 
 // Raindrops hitting the river round the camera: small rings that open and fade. One draw call.
 export class Splashes {

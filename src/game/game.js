@@ -137,7 +137,7 @@ export class Game {
     this.wake = new Wake(scene, this.quality === 'low' ? 700 : 1400);
     this.smoke = new Smoke(scene, this.quality === 'low' ? 160 : 360);
     this.spray = new Spray(scene, this.quality === 'low' ? 120 : 300);
-    this.rain = new Rain(scene, this.quality === 'low' ? 2200 : 5200);
+    this.rain = new Rain(scene, this.quality === 'low' ? 4000 : 10000);
     this.splashes = new Splashes(scene, this.quality === 'low' ? 400 : 900);
     this.bolts = new Bolts(scene);
     this.rainbow = new Rainbow(scene);
@@ -1680,7 +1680,7 @@ export class Game {
     this.sky.update(mins % 1440, new THREE.Vector3(p.x, 0, -p.s), cam.position, this.water);
     this.veil.update(dt, W, this.scene.fog.color, R.flash, cam.position, this.camera.far);
     // the rain drives along with the wind
-    this.rain.update(dt, W.rain, cam.position, (R.windX || 0) * 0.5, (R.windZ || 0) * 0.5, nPrev, W.hail);
+    this.rain.update(dt, W.rain, cam.position, (R.windX || 0) * 0.5, (R.windZ || 0) * 0.5, nPrev, W.hail, this.scene.fog.color, 2 * Math.tan(this.camera.fov * Math.PI / 360) / this.renderer.domElement.height);
     this.splashes.update(dt, W.rain * (W.hail > 0.3 ? 0.5 : 1), cam.position, nPrev, this.renderer.domElement.height);
     // a rainbow needs the sun low and out, behind you, and rain still falling in front
     {
