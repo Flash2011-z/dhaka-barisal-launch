@@ -18,7 +18,7 @@ function geos() {
   headGeo.translate(0, 1.56, 0);
 }
 
-// place(i) -> { x, y, z, rot, scale }
+// place(i) -> { x, y, z, rot, scale, sy }   (sy squashes the figure: about 0.6 reads as sitting)
 export function buildCrowd(n, place, r, { shadows = false } = {}) {
   geos();
   const g = new THREE.Group();
@@ -30,7 +30,7 @@ export function buildCrowd(n, place, r, { shadows = false } = {}) {
     const o = place(i);
     const k = o.scale ?? (0.85 + r() * 0.25);
     q.setFromAxisAngle(up, o.rot ?? r() * 6.28);
-    m.compose(p.set(o.x, o.y, o.z), q, s.set(k, k, k));
+    m.compose(p.set(o.x, o.y, o.z), q, s.set(k, k * (o.sy ?? 1), k));     // sy < 1: sitting
     bodies.setMatrixAt(i, m);
     heads.setMatrixAt(i, m);
     bodies.setColorAt(i, c.set(CLOTHES[Math.floor(r() * CLOTHES.length)]));

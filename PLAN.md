@@ -300,6 +300,10 @@ The game is built end to end. This pass goes over everything for realism, in thi
   - Black ribbed plastic water tanks on stands on the top cabin roof.
   - Phone cost: at Sadarghat, about 3.5% more triangles and draw calls. The parts share geometry and the launch's own materials, the moored launches get lower-polygon versions, and the flag material is now shared by every launch.
   - `tools/launchview.html` shows one launch on its own for checking the model (see the top of `tools/launchview.js` for the URL options).
+- **Open lower deck (5 Dec 2026), after the user's feedback that real launches have no cabins on the lower deck (`src/ships/openDeck.js`):**
+  - The main deck of every launch is now one open hall for the deck passengers: mats, kantha and bedrolls on the floor, people sitting on them (more as the launch fills), two rows of steel pillars, tube lights, piles of jute sacks and bundles under blue tarpaulin, a stair up to the cabin decks, and a closed block aft for the canteen, toilets and engine-room hatch. Cabins are only on the upper decks.
+  - The moored launches show the same through their lower-deck openings (no doors), on every style.
+  - Phone cost at Sadarghat: about 1% more triangles and 1.5% more draw calls.
 - **Asked for by the user on 5 Dec, done:**
   - A ship's wheel on screen (tap the hub to centre).
   - A 360° camera: drag to look round, pinch to zoom, double-tap to reset.

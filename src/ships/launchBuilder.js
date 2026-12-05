@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeStatic, fixNormals } from '../world/merge.js';
 import { mat } from '../world/mats.js';
 import { buildCrowd } from '../world/people.js';
+import { buildOpenDeck } from './openDeck.js';
 import { addStern, addLifeRafts, addWaterTanks, flagMaterial } from './launchFittings.js';
 import { ledMaterial, navLights, searchBeam, lamp } from './nightLights.js';
 
@@ -436,8 +437,18 @@ function deckSideStyled(spec, kind, len, crowd, seed, di) {
       ex.globalAlpha = 0.3; ex.fillStyle = '#ffd9a0'; rrPath(ex, ox, oy, w, h, O.rad); ex.fill(); ex.globalAlpha = 1;
       continue;
     }
+    if (main) {
+      // the open hall of the main deck: light from the far side's openings, a pillar, people sitting on
+      // mats, and now and then a pile of sacks
+      x.fillStyle = '#3a3a36'; x.fillRect(ox + w * 0.15, oy + h * 0.35, w * 0.7, h * 0.4);
+      ex.globalAlpha = 0.35; ex.fillStyle = '#ffd9a0'; ex.fillRect(ox + w * 0.15, oy + h * 0.35, w * 0.7, h * 0.4); ex.globalAlpha = 1;
+      x.fillStyle = '#d8d4ca'; x.fillRect(ox + w * (0.3 + r() * 0.4), oy, 0.07, h);
+      if (r() < 0.3) { x.fillStyle = '#c9b48a'; x.fillRect(ox + 0.15, O.y1 - 0.5, w * 0.45, 0.5); }
+      const ns = Math.floor(rp() * 3.2 * (0.3 + crowd) * w / 1.5);
+      for (let k = 0; k < ns; k++) person(x, ox + 0.2 + rp() * (w - 0.4), O.y1, 0.95 + rp() * 0.15, rp);
+    }
     // the cabin wall at the back: wooden doors and windows, lit at night
-    const n = lattice ? 3 : 1;
+    const n = main ? 0 : lattice ? 3 : 1;
     for (let k = 0; k < n; k++) {
       const iw = Math.min(0.85, w * 0.5), ix = ox + (w / n) * (k + 0.5) - iw / 2, iy = oy + (lattice ? 0.6 : 0.4);
       const door = r() < 0.5;
@@ -888,6 +899,7 @@ function buildDecks3D(spec, body, ctx) {
   spec._stripeZ = [];
   for (let z = hl - 10; z > -hl * 0.55; z -= 13.5) spec._stripeZ.push(z);
   const spots = [];      // where passengers stand: at the rails and on the balconies
+  let hall = [];         // where deck passengers sit on the main deck
   const fronts = [];
   let top = null;
   for (let i = 0; i < n; i++) {
@@ -962,14 +974,19 @@ function buildDecks3D(spec, body, ctx) {
         spots.push({ x: sx * (r - 0.7 - rand() * 0.4), y: i === 0 ? Math.max(y, ctx.sheer(-z)) : y, z, rot: sx * Math.PI / 2 + (rand() - 0.5) });
       }
     }
-    // the cabins behind the walkway: doors and windows
-    // they stop short of the stern, leaving an open gallery across the after end of every deck
-    const wi = w - 2 * REC, foreI = fore + (i === 0 ? REC : REC + 1.8);
-    const lenI = aft - GALLERY - foreI;
-    const inner = roundedBlock(wi, Hf, lenI, y, foreI, [cabM, cabM, underM, floorM]);
-    scaleU(inner.children[0].geometry, Math.max(0.1, lenI - wi / 2) / CAB_TILE);
-    scaleU(inner.children[1].geometry, Math.PI * wi / 2 / CAB_TILE);
-    body.add(inner);
+    if (i === 0) {
+      // the main deck has no cabins: it is the open hall of the deck passengers, with their mats and cargo
+      hall = buildOpenDeck(body, { r: r - 0.3, y, zc, aft, Hf, sheer: ctx.sheer, seed: rand() * 1e9, roomM: cabM, lampM, cabTile: CAB_TILE });
+    } else {
+      // the cabins behind the walkway: doors and windows
+      // they stop short of the stern, leaving an open gallery across the after end of every deck
+      const wi = w - 2 * REC, foreI = fore + REC + 1.8;
+      const lenI = aft - GALLERY - foreI;
+      const inner = roundedBlock(wi, Hf, lenI, y, foreI, [cabM, cabM, underM, floorM]);
+      scaleU(inner.children[0].geometry, Math.max(0.1, lenI - wi / 2) / CAB_TILE);
+      scaleU(inner.children[1].geometry, Math.PI * wi / 2 / CAB_TILE);
+      body.add(inner);
+    }
     // the stern gallery: a railing across the after end (the main deck's runs on to the transom rail)
     // and passengers leaning on it, watching the wake
     if (i > 0) {
@@ -1066,7 +1083,7 @@ function buildDecks3D(spec, body, ctx) {
       }
     }
   }
-  return { ...top, fronts, spots, scroll };
+  return { ...top, fronts, spots, hall, scroll };
 }
 
 export function buildLaunch(spec, opts = {}) {
@@ -1361,6 +1378,13 @@ export function buildLaunch(spec, opts = {}) {
     walk.userData.keep = true;
     body.add(walk);
   }
+  // deck passengers sitting on their mats in the open main-deck hall
+  let hallCrowd = null;
+  if (detail && d3.hall.length) {
+    hallCrowd = buildCrowd(d3.hall.length, (i) => d3.hall[i], r, { shadows: false });
+    hallCrowd.userData.keep = true;
+    body.add(hallCrowd);
+  }
 
   body.traverse((o) => { if (o.isMesh) { o.castShadow = !!opts.shadows; o.receiveShadow = !!opts.shadows; } });
   mergeStatic(body);
@@ -1401,6 +1425,7 @@ export function buildLaunch(spec, opts = {}) {
       body.position.y = 0.2 - 0.6 * lf;
       extra.userData.count(Math.max(0, Math.min(maxExtra, Math.round(6 + lf * 26 + Math.max(0, lf - 1.05) * 170))));
       const crowd = Math.min(1, lf * 0.8);
+      if (hallCrowd) hallCrowd.userData.count(Math.round(d3.hall.length * Math.min(1, 0.1 + lf * 0.75)));
       if (walk) walk.userData.count(Math.round(d3.spots.length * Math.min(1, 0.15 + lf * 0.55)));
       if (!detail && Math.abs(crowd - lastCrowd) > 0.08) {
         lastCrowd = crowd;
