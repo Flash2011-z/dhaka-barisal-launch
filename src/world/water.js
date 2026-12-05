@@ -13,13 +13,14 @@ function rippleTexture() {
   const waves = [];
   // (short waves only: with whole-number wave vectors, long ones would all line up with the axes and the
   // water would look woven)
-  for (let i = 0; i < 96; i++) {
-    const k = 4 + Math.pow(rand(), 1.3) * 30;
-    const th = (rand() - 0.5) * 2.4 + (rand() < 0.2 ? Math.PI / 2 : 0);
+  // many waves of similar strength, spread over all directions, so no few of them stand out as a grid
+  for (let i = 0; i < 220; i++) {
+    const k = 5 + Math.pow(rand(), 1.1) * 32;
+    const th = (rand() - 0.5) * 3.0 + (rand() < 0.25 ? Math.PI / 2 : 0);
     const kx = Math.round(Math.cos(th) * k), ky = Math.round(Math.sin(th) * k);
     if (!kx && !ky) continue;
     const kk = Math.hypot(kx, ky);
-    waves.push([kx, ky, Math.pow(kk, -1.25) * (0.6 + rand() * 0.8), rand() * 6.283]);
+    waves.push([kx, ky, Math.pow(kk, -1.1) * (0.8 + rand() * 0.4), rand() * 6.283]);
   }
   const blot = (n, kmax, seed) => {
     const out = [];
@@ -125,7 +126,7 @@ export function buildWater(quality, anisotropy = 1) {
         vRefl = uReflMat * wp;
         float h = sin(wp.x * 0.045 + uTime * 1.1) * 0.5 + sin(wp.z * 0.06 - uTime * 0.9) * 0.6
                 + sin((wp.x + wp.z) * 0.09 + uTime * 1.7) * 0.3;
-        wp.y += h * 0.35 * uWave;
+        wp.y += h * 0.15 * uWave;
         vW = wp.xyz;
         worldPosition = wp;
         vec4 mvPosition = viewMatrix * wp;
@@ -235,9 +236,13 @@ export function buildWater(quality, anisotropy = 1) {
         // the long swell, drawn as sines (it also lifts the surface in the vertex shader); the shortest of
         // them fades out with distance, where it would only make regular stripes
         vec2 g = vec2(0.0);
-        g += wv(p, normalize(vec2(0.3, 1.0)), 0.06, 1.0, 0.45 * uWave);
-        g += wv(p, normalize(vec2(-0.8, 0.6)), 0.09, 1.4, 0.3 * uWave);
-        g += wv(p, normalize(vec2(1.0, -0.2)), 0.23, 2.1, 0.12 * (0.4 + uWave)) * smoothstep(700.0, 180.0, dist);
+        // (from two large, slowly drifting layers of the ripple texture rather than a few sine waves: sines
+        // add up to regular parallel bands that run right across the river, which real water never shows)
+        {
+          vec2 sw1 = texture2D(uRip, p / 173.0 + uTime * vec2(0.0041, 0.0063)).rg - 0.5;
+          vec2 sw2 = texture2D(uRip, vec2(p.x * 0.6 - p.y * 0.8, p.x * 0.8 + p.y * 0.6) / 97.0 + uTime * vec2(-0.0067, 0.0031)).rg - 0.5;
+          g += (sw1 * 0.11 + sw2 * 0.08) * uWave;
+        }
         // the wakes of the two launches, as slopes on the surface (sampled a step either way)
         float calm = 0.0;
         #ifndef LOW
