@@ -22,7 +22,12 @@ export function buildWater(quality) {
     uReflOn: { value: 0 },
     uSpotPos: { value: new THREE.Vector3() },
     uSpotDir: { value: new THREE.Vector3(0, -1, 0) },
-    uSpotI: { value: 0 }
+    uSpotI: { value: 0 },
+    // the lit launches nearest the camera, for the reflections of their lights (see launchLights below)
+    uLA: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) },
+    uLB: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) },
+    uLD: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) },
+    uLC: { value: [...Array(12)].map(() => new THREE.Color()) }
   }]);
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -56,6 +61,7 @@ export function buildWater(quality) {
       uniform vec3 uSunDir; uniform vec3 uMoonDir; uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform vec3 uDeep; uniform vec3 uShallow;
       uniform vec3 uSpotPos; uniform vec3 uSpotDir; uniform float uSpotI;
       uniform sampler2D uRefl;
+      uniform vec4 uLA[4]; uniform vec4 uLB[4]; uniform vec4 uLD[4]; uniform vec3 uLC[12];
       varying vec3 vW;
       varying vec4 vRefl;
       #include <common>
@@ -66,6 +72,51 @@ export function buildWater(quality) {
       #include <shadowmap_pars_fragment>
       #include <shadowmask_pars_fragment>
       vec2 wv(vec2 p, vec2 d, float f, float s, float a) { return a * f * cos(dot(d, p) * f + uTime * s) * d; }
+      // The lights of the launches mirrored in the river: the reflected ray is traced to a box round each
+      // launch's lit decks, and the box is painted with its LED bands and lit openings. The ripples break the
+      // image into the long, wavering streaks of colour you see under a launch at night.
+      vec3 launchLights(vec3 o, vec3 rd, float sig) {
+        vec3 acc = vec3(0.0);
+        for (int i = 0; i < 4; i++) {
+          vec4 A = uLA[i], B = uLB[i], D = uLD[i];
+          if (B.w < 0.001) continue;
+          // into the launch's own frame: x across, z along (bow is -z)
+          vec2 d0 = o.xz - A.xy;
+          vec3 lo = vec3(dot(d0, A.zw), o.y, dot(d0, vec2(-A.w, A.z)));
+          vec3 ld = vec3(dot(rd.xz, A.zw), rd.y, dot(rd.xz, vec2(-A.w, A.z)));
+          // where the ray meets the side (or the end) of the launch, seen from above; any height
+          vec2 bmin = vec2(-B.z, B.x), bmax = vec2(B.z, B.y);
+          vec2 inv = 1.0 / (ld.xz + vec2(1e-5));
+          vec2 t0 = (bmin - lo.xz) * inv, t1 = (bmax - lo.xz) * inv;
+          vec2 tn2 = min(t0, t1), tf2 = max(t0, t1);
+          float tn = max(tn2.x, tn2.y), tf = min(tf2.x, tf2.y);
+          if (tf < tn || tn < 0.0) continue;              // missed, or under the launch itself
+          vec3 h = lo + ld * tn;
+          bool side = tn2.x > tn2.y;
+          float u = side ? h.z : h.x;                      // along the face that was hit
+          // fade out toward the ends of the face (the decks round off at the bow)
+          float ends = side ? smoothstep(B.x, B.x + 6.0, h.z) * smoothstep(B.y, B.y - 2.0, h.z)
+                           : smoothstep(B.z, B.z * 0.4, abs(h.x)) * (h.z < 0.0 ? 1.0 : 0.5);
+          vec3 cA = uLC[i * 3], cB = uLC[i * 3 + 1], cW = uLC[i * 3 + 2];
+          // ripples smear each light into a tall column: blur the decks' lights up and down by sig metres
+          vec3 c = vec3(0.0);
+          float win = 0.15 + 0.85 * smoothstep(0.3, 0.45, fract(u / 1.7)) * smoothstep(0.85, 0.7, fract(u / 1.7));
+          for (int k = 0; k < 5; k++) {
+            float fk = float(k);
+            if (fk >= D.x) break;
+            float y0 = 2.35 + fk * 2.8;
+            vec3 lc = mix(cA, cB, step(0.5, fract(u / 2.4 - uTime * 0.45 + fk * 0.37)));
+            float dl = (h.y - (y0 + 2.7)) / sig, dw = (h.y - (y0 + 1.4)) / (sig + 0.6);
+            c += lc * exp(-dl * dl) * 0.9;
+            c += mix(vec3(0.85, 0.92, 1.0), cW, 0.5) * win * exp(-dw * dw) * 0.14;
+          }
+          // the wheelhouse and the lamps on the roof
+          float dt2 = (h.y - (D.y - 1.5)) / sig;
+          c += cW * 0.25 * exp(-dt2 * dt2);
+          acc += c * ends * B.w * exp(-tn / 450.0);
+        }
+        return acc;
+      }
       void main() {
         vec2 p = vW.xz;
         vec2 g = vec2(0.0);
@@ -115,6 +166,19 @@ export function buildWater(quality) {
           vec3 hv = normalize(normalize(uSpotPos - vW) + v);
           float gl = pow(max(dot(n, hv), 0.0), 120.0);
           col += vec3(1.0, 0.94, 0.78) * cone * uSpotI * clamp(220.0 / dist, 0.0, 1.6) * (0.55 + gl * 2.5);
+        }
+        if (uNight > 0.05) {
+          // reflect the lights as in still water, wobbled a little by the long swell...
+          vec2 gs = wv(p, normalize(vec2(0.3, 1.0)), 0.06, 1.0, 0.45 * uWave) + wv(p, normalize(vec2(-0.8, 0.6)), 0.09, 1.4, 0.3 * uWave);
+          vec3 rd = reflect(-v, normalize(vec3(-gs.x * 0.5, 1.0, -gs.y * 0.5)));
+          if (rd.y > 0.0) {
+            vec3 ll = launchLights(vec3(vW.x, 0.0, vW.z), rd, 0.6 + 0.9 * uWave);
+            // ...and broken by the ripples into short bright dashes across the line of sight
+            vec2 vd = normalize(v.xz + vec2(1e-4)), vp = vec2(-vd.y, vd.x);
+            float ph = dot(p, vd) * 2.1 + sin(dot(p, vp) * 0.45 + uTime * 0.7) * 2.2 + sin(dot(p, vp) * 1.7 - uTime) * 0.6 - uTime * 1.6;
+            float dash = smoothstep(0.35, 0.95, sin(ph)) * (0.7 + 0.6 * smoothstep(-0.3, 0.8, sin(ph * 0.37 + dot(p, vp) * 0.9))) * 1.6 + 0.04;
+            col += ll * dash * (0.06 + fres * 0.7) * uNight * (1.0 - 0.35 * uReflOn);
+          }
         }
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
@@ -251,5 +315,26 @@ export class Wake {
     this.mesh.count = i;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.instanceColor.needsUpdate = true;
+  }
+}
+
+// Feeds the water the lit launches nearest the camera (up to four), for the reflections of their lights.
+const LT = new THREE.Vector3();
+export function launchLights(water, launches, cam) {
+  const u = water.userData.uniforms;
+  const ud = (m) => (m.userData.lightBox ? m.userData : m.userData.lightSrc?.userData);
+  const near = launches.filter((m) => m.visible && ud(m)?.lightBox && ud(m).night > 0.05)
+    .map((m) => [m, m.position.distanceToSquared(cam)])
+    .sort((a, b) => a[1] - b[1]).slice(0, 4);
+  for (let i = 0; i < 4; i++) {
+    const e = near[i];
+    if (!e || e[1] > 900 * 900) { u.uLB.value[i].w = 0; continue; }
+    const m = e[0], L = ud(m).lightBox;
+    // the launch's own x axis in the world (it only turns about the vertical)
+    LT.set(1, 0, 0).applyQuaternion(m.quaternion);
+    u.uLA.value[i].set(m.position.x, m.position.z, LT.x, LT.z);
+    u.uLB.value[i].set(L.zf, L.za, L.hb, ud(m).night);
+    u.uLD.value[i].set(L.decks, L.top + m.position.y, 0, 0);
+    for (let k = 0; k < 3; k++) u.uLC.value[i * 3 + k].copy(L.cols[k]);
   }
 }

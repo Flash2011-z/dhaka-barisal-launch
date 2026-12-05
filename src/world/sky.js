@@ -71,7 +71,8 @@ export class SkySystem {
     this.nightDome = new THREE.Mesh(dg, new THREE.ShaderMaterial({
       uniforms: { uOpacity: { value: 0 }, uSunDir: { value: new THREE.Vector3(1, 0, 0) }, uGlow: { value: 0 }, uStorm: { value: 0 }, uFlash: { value: 0 } },
       side: THREE.BackSide, transparent: true, depthWrite: false, fog: false,
-      vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      // drawn on the far plane, so a camera with a shorter view (the water's reflection camera) still sees it
+      vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }`,
       fragmentShader: `
         uniform float uOpacity; uniform vec3 uSunDir; uniform float uGlow; uniform float uStorm; uniform float uFlash;
         varying vec3 vD;
@@ -92,6 +93,7 @@ export class SkySystem {
     }));
     this.nightDome.scale.setScalar(3000);
     this.nightDome.renderOrder = -2;
+    this.nightDome.frustumCulled = false;
     scene.add(this.nightDome);
     this.wx = { storm: 0, smog: 0, mist: 0, flash: 0 };
 
@@ -161,11 +163,11 @@ export class SkySystem {
     if (elev < 0) {
       // moonlight takes over at night
       this.sun.position.copy(f).add(new THREE.Vector3(150, 210, -240));
-      this.sun.intensity = 0.9 * n;
+      this.sun.intensity = 0.6 * n;
       this.sun.color.set('#b8c8ff');
     }
     this.sun.intensity *= 1 - st * 0.8;
-    this.hemi.intensity = (1.05 - 0.3 * (1 - n)) * (1 - st * 0.3) + wx.flash * 6;   // less flat fill by day, so the sun gives shape and contrast
+    this.hemi.intensity = (0.75 - 0.1 * n) * (1 - st * 0.3) + wx.flash * 6;   // less flat fill by day, so the sun gives shape and contrast; a darker night, so the launches' lights stand out
     this.hemi.color.copy(mix(mix(new THREE.Color('#d6e6ff'), new THREE.Color('#ffc59a'), golden * 0.6), new THREE.Color('#7f93c8'), n));
     this.hemi.groundColor.copy(mix(new THREE.Color('#5c5236'), new THREE.Color('#2a3140'), n));
     this.renderer.toneMappingExposure = (0.55 + n * 0.22) * (1 - st * 0.25);
